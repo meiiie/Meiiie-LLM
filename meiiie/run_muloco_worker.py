@@ -1676,11 +1676,12 @@ def run_muloco_loop(args: argparse.Namespace) -> None:
                     )
                     async_mirror_proc = subprocess.Popen(["/bin/sh", "-c", cmd_str], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
-            # Prune old local checkpoints to save SSD
-            for old in sorted(work_dir.glob("round_*_global.pt"))[:-2]:
-                old.unlink(missing_ok=True)
-            for old_d in sorted(delta_dir.glob("round_*_delta_*.pt"))[:-8]:
-                old_d.unlink(missing_ok=True)
+        # Prune old local checkpoints & deltas on ALL nodes (both Coordinator & workers) to prevent SSD creep
+        for old in sorted(work_dir.glob("round_*_global.pt"))[:-2]:
+            old.unlink(missing_ok=True)
+        keep_deltas = 8 if args.is_coordinator else 2
+        for old_d in sorted(delta_dir.glob("round_*_delta_*.pt"))[:-keep_deltas]:
+            old_d.unlink(missing_ok=True)
 
         del base_obj, my_delta
         if not args.is_coordinator:
@@ -1745,8 +1746,8 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--max-rounds", type=int, default=0, help="0 = unlimited until max-wall-hours")
     p.add_argument("--local-steps", type=int, default=500, help="Inner NorMuon steps H per MuLoCo round (default 500)")
     p.add_argument("--decay-local-steps", type=int, default=150, help="Auto-shrunk H during WSD cooldown for finer outer syncs across 5 GPUs (0 disables).")
-    p.add_argument("--outer-lr", type=float, default=0.7)
-    p.add_argument("--outer-momentum", type=float, default=0.7)
+    p.add_argument("--outer-lr", type=float, default=0.5, help="Outer MuLoCo step size (0.5 avoids valley overshoot at 10B+).")
+    p.add_argument("--outer-momentum", type=float, default=0.0, help="Outer Nesterov momentum (0.0 damped averaging prevents K-drop overshoot).")
     p.add_argument("--work-dir", default="/content/meiiie_lab/muloco_run")
     p.add_argument("--muloco-drive-dir", default="meiiie_gdrive:Meiiie_Data_Vault/muloco_1b_v4")
     p.add_argument("--ckpt-drive-dir", default="meiiie_gdrive:Meiiie_Data_Vault/checkpoints/meiiie_1b_v4")
