@@ -1,0 +1,169 @@
+"""Executable Pillar 2 & 3 data/verifier/pipeline contracts (@poteto governance)."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import torch
+
+from meiiie.build_sft_v11 import (
+    MIXED_ENGLISH_STUTTER_RE,
+    STALE_SIZE_RE,
+    build_v4_suite_leak_set,
+    is_v4_suite_leaked,
+    sanitize_and_validate_messages,
+    upgrade_stale_identity_text,
+)
+from meiiie.config import MeiiieConfig
+from meiiie.model import MeiiieV2
+from meiiie.run_pillar23_pipeline import extend_model_context_length, run_pillar23_pipeline
+from meiiie.verifiers_vn import dispatch_rlvr_reward, verify_mcq_choice, verify_python_ast_contract
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def test_identity_upgrade_and_stutter_gate() -> None:
+    upgraded = upgrade_stale_identity_text("Mình là Meiiie 350M (350 triệu tham số).")
+    assert not STALE_SIZE_RE.search(upgraded)
+    assert "1B" in upgraded and "1 tỷ" in upgraded
+
+    assert MIXED_ENGLISH_STUTTER_RE.search("Họ cứ nod đầu nod nod suốt buổi họp.")
+    bad_msgs = [
+        {"role": "user", "content": "Họp hành thế nào?"},
+        {"role": "assistant", "content": "Họ cứ nod đầu nod nod mãi tới chiều."},
+    ]
+    assert sanitize_and_validate_messages(bad_msgs) is None
+
+
+def test_verifiers_mcq_and_python_ast_contracts() -> None:
+    assert verify_mcq_choice("Ma sát khô lớn hơn.\nĐáp án đúng: A", {"answer": "A"}) == 1.0
+    assert verify_mcq_choice("Ma sát khô lớn hơn.\nĐáp án đúng: B", {"answer": "A"}) == -1.0
+    assert verify_mcq_choice("Chắc chắn rồi! Đáp án đúng: A", {"answer": "A"}) == -1.0
+
+    good_bsearch = (
+        "```python\n"
+        "def binary_search(arr, target):\n"
+        "    lo, hi = 0, len(arr) - 1\n"
+        "    while lo <= hi:\n"
+        "        mid = (lo + hi) // 2\n"
+        "        if arr[mid] == target:\n"
+        "            return mid\n"
+        "        if arr[mid] < target:\n"
+        "            lo = mid + 1\n"
+        "        else:\n"
+        "            hi = mid - 1\n"
+        "    return -1\n"
+        "```"
+    )
+    stub_bsearch = "```python\ndef binary_search(arr, target):\n    return arr[0]\n```"
+    pass_bsearch = "```python\ndef binary_search(arr, target):\n    pass\n```"
+    spec = {"func_name": "binary_search", "require_return": True, "require_control_flow": True}
+
+    assert verify_python_ast_contract(good_bsearch, spec) == 1.0
+    assert verify_python_ast_contract(stub_bsearch, spec) == -1.0
+    assert verify_python_ast_contract(pass_bsearch, spec) == -1.0
+    assert verify_python_ast_contract("def binary_search(:", spec) == -1.0
+
+    # Verify dispatch wiring
+    assert dispatch_rlvr_reward("Đáp án đúng: C", {"task_type": "mcq", "prompt": "Q", "spec": {"answer": "C"}}) == 1.0
+    assert dispatch_rlvr_reward(good_bsearch, {"task_type": "python_ast", "prompt": "Q", "spec": spec}) == 1.0
+
+
+def test_sft_v11_and_pillar23_packs_hold_invariants() -> None:
+    suite_prompts = build_v4_suite_leak_set()
+    sft_dir = ROOT / "assets" / "sft_v11"
+    simpo_dir = ROOT / "assets" / "simpo_v6"
+    rlvr_dir = ROOT / "assets" / "rlvr_cispo_v1"
+
+    assert (sft_dir / "train_sft.jsonl").is_file()
+    assert (sft_dir / "eval_sft.jsonl").is_file()
+    train_sft = [json.loads(ln) for ln in (sft_dir / "train_sft.jsonl").read_text(encoding="utf-8").splitlines() if ln.strip()]
+    eval_sft = [json.loads(ln) for ln in (sft_dir / "eval_sft.jsonl").read_text(encoding="utf-8").splitlines() if ln.strip()]
+    assert len(train_sft) >= 9000 and len(eval_sft) >= 1000
+
+    for row in train_sft[:500] + eval_sft:
+        for m in row["messages"]:
+            if m["role"] == "assistant":
+                assert not STALE_SIZE_RE.search(m["content"])
+                assert "\u2014" not in m["content"]
+            elif m["role"] == "user":
+                assert not is_v4_suite_leaked(m["content"], suite_prompts)
+
+    assert (simpo_dir / "train_simpo.jsonl").is_file()
+    assert (simpo_dir / "onpolicy_chosen_seeds.jsonl").is_file()
+    assert (rlvr_dir / "train_prompts.jsonl").is_file()
+    rlvr_rows = [json.loads(ln) for ln in (rlvr_dir / "train_prompts.jsonl").read_text(encoding="utf-8").splitlines() if ln.strip()]
+    assert len(rlvr_rows) >= 1500
+    for row in rlvr_rows[:200]:
+        assert not is_v4_suite_leaked(row["prompt"], suite_prompts)
+
+
+def test_pillar23_end_to_end_cpu_smoke(tmp_path: Path) -> None:
+    tok_path = ROOT / "assets" / "tokenizers" / "vn-bpe-32768-v2" / "tokenizer.json"
+    assert tok_path.is_file()
+
+    cfg = MeiiieConfig(
+        vocab_size=32768,
+        d_model=64,
+        n_layers=2,
+        n_heads=4,
+        n_kv_heads=2,
+        ffn_hidden=128,
+        max_seq_len=256,
+        engram_buckets=256,
+        engram_dim=32,
+        attnres_block_size=1,
+    )
+    model = MeiiieV2(cfg)
+    base_ckpt = tmp_path / "base_micro.pt"
+    torch.save({"model": model.state_dict(), "config": cfg.to_dict(), "step": 95367}, base_ckpt)
+
+    # Verify 2K -> 4K RoPE extension preserves weights and updates max_seq_len
+    extend_model_context_length(model, target_seq_len=512, new_rope_theta=500_000.0)
+    assert model.cfg.max_seq_len == 512
+
+    # Tiny real slices from generated packs
+    sft_t = tmp_path / "sft_t.jsonl"
+    sft_e = tmp_path / "sft_e.jsonl"
+    simpo_t = tmp_path / "simpo_t.jsonl"
+    seeds_t = tmp_path / "seeds_t.jsonl"
+    rlvr_t = tmp_path / "rlvr_t.jsonl"
+
+    sft_t.write_text("\n".join((ROOT / "assets" / "sft_v11" / "train_sft.jsonl").read_text(encoding="utf-8").splitlines()[:16]) + "\n", encoding="utf-8")
+    sft_e.write_text("\n".join((ROOT / "assets" / "sft_v11" / "eval_sft.jsonl").read_text(encoding="utf-8").splitlines()[:4]) + "\n", encoding="utf-8")
+    simpo_t.write_text("\n".join((ROOT / "assets" / "simpo_v6" / "train_simpo.jsonl").read_text(encoding="utf-8").splitlines()[:8]) + "\n", encoding="utf-8")
+    seeds_t.write_text("\n".join((ROOT / "assets" / "simpo_v6" / "onpolicy_chosen_seeds.jsonl").read_text(encoding="utf-8").splitlines()[:3]) + "\n", encoding="utf-8")
+    rlvr_t.write_text("\n".join((ROOT / "assets" / "rlvr_cispo_v1" / "train_prompts.jsonl").read_text(encoding="utf-8").splitlines()[:8]) + "\n", encoding="utf-8")
+
+    out_dir = tmp_path / "pillar23_out"
+    rep = run_pillar23_pipeline(
+        base_ckpt=base_ckpt,
+        tokenizer_path=tok_path,
+        sft_train=sft_t,
+        sft_eval=sft_e,
+        simpo_train=simpo_t,
+        simpo_seeds=seeds_t,
+        rlvr_train=rlvr_t,
+        out_dir=out_dir,
+        device=torch.device("cpu"),
+        extend_4k=False,
+        sft_steps=2,
+        sft_batch=2,
+        sft_grad_accum=1,
+        sft_max_len=128,
+        mine_onpolicy_n=2,
+        simpo_steps=2,
+        simpo_batch=2,
+        cispo_steps=2,
+        cispo_group=2,
+        cispo_max_new=16,
+    )
+    assert (out_dir / "meiiie_1b_v4_sft_v11.pt").is_file()
+    assert (out_dir / "meiiie_1b_v4_simpo_v6.pt").is_file()
+    assert (out_dir / "meiiie_1b_v4_cispo_v1.pt").is_file()
+    assert (out_dir / "pillar23_report.json").is_file()
+    assert rep["stages"]["base_bpb_kieu"]["bpb"] > 0.0
+    assert rep["stages"]["sft_v11"]["steps"] == 2
+    assert rep["stages"]["simpo_v6"]["steps"] == 2
+    assert rep["stages"]["cispo_rlvr_v1"]["steps"] == 2

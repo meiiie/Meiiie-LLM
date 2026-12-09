@@ -20,10 +20,15 @@ CORE_LINT_TARGETS = [
     "meiiie/config.py",
     "meiiie/train.py",
     "meiiie/post_train.py",
+    "meiiie/verifiers_vn.py",
+    "meiiie/build_sft_v11.py",
+    "meiiie/build_pillar23_packs.py",
+    "meiiie/run_pillar23_pipeline.py",
     "meiiie/eval_meiiie_vs_qwen35_suite.py",
     "meiiie/kaggle_train_60m.py",
     "scripts/colab_multi.py",
     "tests/test_pstack_root_cause_fixes.py",
+    "tests/test_post_train_contracts.py",
     "tests/test_repo_hygiene.py",
 ]
 

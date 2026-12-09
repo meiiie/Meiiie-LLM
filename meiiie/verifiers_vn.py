@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping
-from decimal import Decimal
+import ast
 import re
 import unicodedata
+from collections.abc import Callable, Iterable, Mapping
+from decimal import Decimal
 
 from meiiie.eval_vn import repeated_trigram_fraction, vietnamese_ai_slop_hits
 from meiiie.prosody import check_luc_bat, rhyme_kind, syllables
@@ -19,7 +20,8 @@ def _norm(text: str) -> str:
 _WORDS = re.compile(r"[^\W_]+")
 _FILLER = re.compile(
     r"\b(?:là một (?:mô hình ngôn ngữ|trợ lý ảo|ai)|as an ai|"
-    r"(?:hy|hi) vọng (?:điều này|câu trả lời này) (?:hữu ích|giúp ích)|chắc chắn rồi)\b|<\||\|>|\ufffd"
+    r"(?:hy|hi) vọng (?:điều này|câu trả lời này) (?:hữu ích|giúp ích)|chắc chắn rồi)\b|<\||\|>|\ufffd",
+    flags=re.IGNORECASE,
 )
 
 
@@ -57,14 +59,14 @@ def luc_bat_verifiable_reward(text: str, min_lines: int = 4, prefix_lines: int =
         # 1. Exact 6/8 syllable meter strictly on the 2 newly generated lines
         expected_lens = (6, 8) if (prefix_lines % 2 == 0) else (8, 6)
         new_sylls = [syllables(ln) for ln in new_lines]
-        syll_ok = sum(1 for sy, exp in zip(new_sylls, expected_lens) if len(sy) == exp)
+        syll_ok = sum(1 for sy, exp in zip(new_sylls, expected_lens, strict=True) if len(sy) == exp)
         syll_score = syll_ok / 2.0
 
         # 2. Tone & bang-contrast strictly on the 2 new lines (malformed lines count as full failures!)
         eval_poem = "\n".join(prefix_part + new_lines)
         rep = check_luc_bat(eval_poem)
         tone_fails = 0
-        for idx_offset, (sy, exp) in enumerate(zip(new_sylls, expected_lens)):
+        for idx_offset, (sy, exp) in enumerate(zip(new_sylls, expected_lens, strict=True)):
             line_idx = prefix_lines + idx_offset
             if len(sy) != exp:
                 tone_fails += 3  # malformed line gets zero tone credit instead of skipping
@@ -92,7 +94,8 @@ def luc_bat_verifiable_reward(text: str, min_lines: int = 4, prefix_lines: int =
             base = min(1.0, base + 0.15)
 
         # Hard -1.0 anti-copying gate: normalized prefix echo or repeated line gets zero credit
-        norm_ln = lambda s: " ".join(s.lower().strip(".,;:!?\"' ").split())
+        def norm_ln(s: str) -> str:
+            return " ".join(s.lower().strip(".,;:!?\"' ").split())
         prefix_set = {norm_ln(ln) for ln in prefix_part}
         new_norms = [norm_ln(ln) for ln in new_lines]
         if any(n in prefix_set for n in new_norms) or len(set(new_norms)) < len(new_norms):
@@ -498,6 +501,100 @@ def verify_extractive_summary(response: str, spec: Mapping) -> float:
     return 1.0 if positions == sorted(positions) else -1.0
 
 
+def verify_mcq_choice(response: str, spec: Mapping, *, prompt: str = "") -> float:
+    """Deterministic multiple-choice verifier (A/B/C/D) for Vietnamese causal STEM RLVR."""
+    expected = str(spec["answer"]).strip().upper()
+    if expected not in {"A", "B", "C", "D", "E"}:
+        raise ValueError(f"Invalid MCQ expected answer: {expected!r}")
+    if _invalid(prompt, response):
+        return -1.0
+    text = unicodedata.normalize("NFC", response.strip())
+    # Look for explicit final answer marker first, else standalone choice letter near end
+    explicit = re.findall(
+        r"(?:đáp án(?:\s+đúng)?|chọn|kết luận|answer)\s*[:：là]*\s*\**\s*\(?([A-E])\)?(?!\w)",
+        text,
+        flags=re.IGNORECASE,
+    )
+    if explicit:
+        chosen = explicit[-1].upper()
+        return 1.0 if chosen == expected else -1.0
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    for ln in reversed(lines[-2:]):
+        m = re.match(r"^\**\s*\(?([A-E])\)?(?:[.):\s]|$)", ln)
+        if m:
+            return 1.0 if m.group(1).upper() == expected else -1.0
+    return -1.0
+
+
+def _extract_python_code(response: str) -> str:
+    m = re.search(r"```(?:python|py)?\s*\n(.*?)```", response, flags=re.DOTALL | re.IGNORECASE)
+    if m:
+        return m.group(1).strip()
+    return response.strip()
+
+
+def verify_python_ast_contract(response: str, spec: Mapping, *, prompt: str = "") -> float:
+    """Deterministic AST-only Python code verifier (zero arbitrary code execution).
+
+    Checks: valid Python AST, non-empty implementation, expected function name (if given),
+    rejects trivial stub bodies (bare pass / Ellipsis / single constant or `return arr[0]`),
+    and enforces non-trivial control flow / computation when required.
+    """
+    if _invalid(prompt, response):
+        return -1.0
+    code = _extract_python_code(response)
+    if not code or len(code) < 12:
+        return -1.0
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return -1.0
+
+    func_name = str(spec.get("func_name", "")).strip()
+    funcs = [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    if func_name:
+        matches = [f for f in funcs if f.name == func_name]
+        if not matches:
+            return -1.0
+        target_fn = matches[0]
+    elif funcs:
+        target_fn = funcs[0]
+    else:
+        return -1.0
+
+    # Strip leading docstring from body
+    body = list(target_fn.body)
+    if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant) and isinstance(body[0].value.value, str):
+        body = body[1:]
+    if not body:
+        return -1.0
+
+    # Reject trivial placeholder stubs (pass, ..., raise NotImplementedError, single bare constant/subscript return)
+    if len(body) == 1:
+        stmt = body[0]
+        if isinstance(stmt, ast.Pass):
+            return -1.0
+        if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant) and stmt.value.value is Ellipsis:
+            return -1.0
+        if isinstance(stmt, ast.Return) and isinstance(stmt.value, (ast.Constant, ast.Subscript)):
+            return -1.0
+
+    if spec.get("require_return", True):
+        has_ret = any(isinstance(n, (ast.Return, ast.Yield)) for n in ast.walk(target_fn))
+        if not has_ret:
+            return -1.0
+
+    if spec.get("require_control_flow", False):
+        has_cf = any(
+            isinstance(n, (ast.If, ast.For, ast.While, ast.ListComp, ast.DictComp, ast.SetComp, ast.GeneratorExp, ast.Try))
+            for n in ast.walk(target_fn)
+        )
+        if not has_cf:
+            return -1.0
+
+    return 1.0
+
+
 def rlvr_fields(row):
     if "task_type" not in row:
         return "luc_bat", row["prefix"].strip(), {}
@@ -525,6 +622,10 @@ def dispatch_rlvr_reward(response: str, record: Mapping) -> float:
         return float(base)
     if task == "math":
         return verify_math_numeric(response, expected=spec["answer"], tol=spec.get("tol", 1e-6))
+    if task == "mcq":
+        return verify_mcq_choice(response, spec, prompt=prompt)
+    if task == "python_ast":
+        return verify_python_ast_contract(response, spec, prompt=prompt)
     if task == "format":
         return verify_format_constraints(response, spec, prompt=prompt)
     if task == "grounded":
