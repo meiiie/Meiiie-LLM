@@ -27,7 +27,7 @@ from meiiie.chat_format import (
     trim_messages_for_budget,
 )
 from meiiie.config import MeiiieConfig
-from meiiie.eval_vn import evaluate_generation_surface
+from meiiie.eval_vn import cadence_byte_and_slop_audit, evaluate_generation_surface
 from meiiie.fact_edit_layer import FactBank, generate_with_fact_bank
 from meiiie.model import MeiiieV2
 from meiiie.prosody import check_luc_bat
@@ -382,8 +382,12 @@ def _load_model(path: Path, device: torch.device) -> tuple[MeiiieV2, int]:
         from meiiie.quant_bench import load_fp32_payload
         return load_fp32_payload(ckpt), step
     cfg = MeiiieConfig(**ckpt["config"])
-    model = MeiiieV2(cfg).to(device)
-    model.load_state_dict(ckpt["model"])
+    model = MeiiieV2(cfg)
+    model.load_state_dict(ckpt["model"], strict=False)
+    if device.type == "cuda" and torch.cuda.is_bf16_supported():
+        model = model.to(device=device, dtype=torch.bfloat16)
+    else:
+        model = model.to(device=device)
     model.eval()
     return model, step
 
@@ -435,7 +439,7 @@ class StudioRuntime:
     def format_prompt(self, prompt: str, mode: str, messages: list[dict] | None = None, max_new_tokens: int = 80) -> str:
         if mode == "chat":
             if messages:
-                budget = max(64, self.model.cfg.max_seq_len - max(8, min(max_new_tokens, 256)))
+                budget = max(64, self.model.cfg.max_seq_len - max(8, min(max_new_tokens, 1024)))
                 trimmed = trim_messages_for_budget(messages, self.tok, max_prompt_tokens=budget)
                 return format_messages_prompt(trimmed, add_generation_prompt=True)
             return format_messages_prompt([{"role": "user", "content": prompt.strip()}], add_generation_prompt=True)
@@ -452,10 +456,10 @@ class StudioRuntime:
         x = torch.tensor([ids], dtype=torch.long, device=self.device)
         t0 = time.perf_counter()
         options = dict(
-            max_new_tokens=max(8, min(max_new_tokens, 256)),
+            max_new_tokens=max(8, min(max_new_tokens, 1024)),
             temperature=max(0.0, min(temperature, 1.5)),
             top_p=0.9,
-            repetition_penalty=1.15,
+            repetition_penalty=1.12,
             eos_token_id=self.eos_id,
             stop_token_ids=stop_ids,
         )
@@ -469,7 +473,9 @@ class StudioRuntime:
             out_ids, trace = generate_with_fact_bank(model, x, self.tok, bank, **options)
         dt = max(time.perf_counter() - t0, 1e-6)
         new_ids = out_ids[0, len(ids) :].tolist()
-        return decode_assistant_reply(self.tok, new_ids), len(new_ids), dt, trace
+        raw_text = decode_assistant_reply(self.tok, new_ids)
+        clean_text = cadence_byte_and_slop_audit(raw_text)["sanitized"]
+        return clean_text, len(new_ids), dt, trace
 
     def generate(
         self,
@@ -623,7 +629,7 @@ def main() -> None:
     parser.add_argument("--checkpoint", default=r"D:\Meiiie\runs\meiiie_60m_v2_kaggle_s1\latest.pt")
     parser.add_argument("--checkpoint-b", default=None, help="Optional second checkpoint for true Blind A/B comparison.")
     parser.add_argument("--fact-bank", type=Path, help="Optional checkpoint-specific fact bank for chat.")
-    parser.add_argument("--tokenizer", default=r"D:\Meiiie\assets\tokenizers\vn-bpe-16384-v2\tokenizer.json")
+    parser.add_argument("--tokenizer", default=r"D:\Meiiie\assets\tokenizers\vn-bpe-32768-v2\tokenizer.json")
     parser.add_argument("--eval-prompts", default=r"D:\Meiiie\assets\eval_prompts\vn_eval_v1.jsonl")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)

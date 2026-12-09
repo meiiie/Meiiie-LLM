@@ -24,6 +24,7 @@ CORE_LINT_TARGETS = [
     "meiiie/build_sft_v11.py",
     "meiiie/build_pillar23_packs.py",
     "meiiie/run_pillar23_pipeline.py",
+    "meiiie/eval_cross_lab_arena.py",
     "meiiie/eval_meiiie_vs_qwen35_suite.py",
     "meiiie/kaggle_train_60m.py",
     "scripts/colab_multi.py",

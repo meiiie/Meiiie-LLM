@@ -15,17 +15,19 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import random
 import time
 from pathlib import Path
 
+import numpy as np
 import torch
 from tokenizers import Tokenizer
 
 from meiiie.chat_format import decode_assistant_reply, format_messages_prompt, get_stop_token_ids
 from meiiie.config import MeiiieConfig
 from meiiie.eval_vn import evaluate_cross_lab_bpb_texts
-from meiiie.model import MeiiieV2
+from meiiie.model import MeiiieV2, build_rope_cache
 from meiiie.post_train import run_grpo, run_sft_stage, run_simpo_stage
 from meiiie.tokenizer_v2 import KIEU_BENCHMARK
 
@@ -59,12 +61,92 @@ def extend_model_context_length(
         return model
     model.cfg.max_seq_len = int(target_seq_len)
     model.cfg.rope_theta = float(new_rope_theta)
-    if hasattr(model, "_build_rope"):
-        device = next(model.parameters()).device
-        cos, sin = model._build_rope(model.cfg.max_seq_len, model.cfg.head_dim, model.cfg.rope_theta, device)
-        model.register_buffer("rope_cos", cos, persistent=False)
-        model.register_buffer("rope_sin", sin, persistent=False)
+    device = next(model.parameters()).device
+    cos, sin = build_rope_cache(model.cfg.max_seq_len, model.cfg.head_dim, model.cfg.rope_theta, device=device)
+    model.register_buffer("rope_cos", cos, persistent=False)
+    model.register_buffer("rope_sin", sin, persistent=False)
     return model
+
+
+def run_4k_context_adaptation(
+    model: MeiiieV2,
+    adapt_bin: Path,
+    device: torch.device,
+    *,
+    target_seq_len: int = 4096,
+    new_rope_theta: float = 500_000.0,
+    steps: int = 300,
+    batch_size: int = 2,
+    grad_accum: int = 8,
+    lr: float = 5e-5,
+    seed: int = 20261209,
+) -> dict:
+    """Run real long-context RoPE continued pretraining after extending 2K -> 4K.
+
+    Prevents zero-shot perplexity degradation when shifting `rope_theta` (100k -> 500k)
+    by adapting the model on packed `uint16` token streams at `target_seq_len`.
+    """
+    extend_model_context_length(model, target_seq_len=target_seq_len, new_rope_theta=new_rope_theta)
+    arr = np.memmap(adapt_bin, dtype=np.uint16, mode="r")
+    seq_len = int(model.cfg.max_seq_len)
+    chunk_len = seq_len + 1
+    n_chunks = len(arr) // chunk_len
+    if n_chunks < 1:
+        raise ValueError(f"adapt_bin {adapt_bin} has {len(arr)} tokens, need >= {chunk_len}")
+
+    rng = random.Random(seed)
+    opt = torch.optim.AdamW(model.parameters(), lr=lr, betas=(0.9, 0.95), weight_decay=0.01)
+    use_bf16 = device.type == "cuda" and torch.cuda.is_bf16_supported()
+    model.train()
+    losses: list[float] = []
+    warmup = max(1, int(0.08 * steps))
+
+    for step in range(steps):
+        if step < warmup:
+            cur_lr = lr * float(step + 1) / float(warmup)
+        else:
+            frac = (step - warmup) / max(steps - warmup - 1, 1)
+            cur_lr = lr * (0.1 + 0.9 * 0.5 * (1.0 + math.cos(math.pi * frac)))
+        for g in opt.param_groups:
+            g["lr"] = cur_lr
+
+        opt.zero_grad(set_to_none=True)
+        step_loss = 0.0
+        for _ in range(max(1, grad_accum)):
+            xs = []
+            ys = []
+            for _b in range(batch_size):
+                idx = rng.randrange(0, n_chunks)
+                sl = np.asarray(arr[idx * chunk_len : (idx + 1) * chunk_len], dtype=np.int64)
+                xs.append(sl[:-1])
+                ys.append(sl[1:])
+            x = torch.from_numpy(np.stack(xs)).to(device=device, dtype=torch.long)
+            y = torch.from_numpy(np.stack(ys)).to(device=device, dtype=torch.long)
+            if use_bf16:
+                with torch.autocast("cuda", dtype=torch.bfloat16):
+                    loss = model(x, y, respect_doc_boundaries=False, ignore_index_present=False, return_logits=False)["loss"]
+            else:
+                loss = model(x, y, respect_doc_boundaries=False, ignore_index_present=False, return_logits=False)["loss"]
+            scaled = loss / max(1, grad_accum)
+            if not torch.isfinite(scaled):
+                raise RuntimeError(f"Non-finite 4K adaptation loss at step {step+1}: {loss.item()}")
+            scaled.backward()
+            step_loss += float(loss.detach().item()) / max(1, grad_accum)
+        torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+        opt.step()
+        losses.append(step_loss)
+        if step == 0 or (step + 1) % max(1, steps // 10) == 0 or step + 1 == steps:
+            print(f"[4K-Adapt] step {step+1}/{steps} | loss={step_loss:.4f} | lr={cur_lr:.2e}", flush=True)
+
+    return {
+        "stage": "context_4k_adaptation",
+        "target_seq_len": seq_len,
+        "rope_theta": float(model.cfg.rope_theta),
+        "steps": steps,
+        "tokens_seen": int(steps * batch_size * max(1, grad_accum) * seq_len),
+        "first_loss": round(losses[0], 4),
+        "last_loss": round(losses[-1], 4),
+    }
 
 
 @torch.no_grad()
@@ -137,6 +219,10 @@ def run_pillar23_pipeline(
     out_dir: Path,
     device: torch.device,
     extend_4k: bool = False,
+    adapt_4k_bin: Path | None = None,
+    adapt_4k_steps: int = 300,
+    adapt_4k_batch: int = 2,
+    adapt_4k_grad_accum: int = 8,
     sft_steps: int = 1200,
     sft_batch: int = 8,
     sft_grad_accum: int = 4,
@@ -161,10 +247,24 @@ def run_pillar23_pipeline(
     model = MeiiieV2(cfg)
     model.load_state_dict(obj["model"], strict=False)
     model = model.to(device=device)
-    if extend_4k:
-        extend_model_context_length(model, target_seq_len=4096, new_rope_theta=500_000.0)
-
     report: dict = {"base_ckpt": str(base_ckpt), "base_step": obj.get("step"), "stages": {}}
+    if extend_4k:
+        if adapt_4k_bin is not None and adapt_4k_bin.exists() and adapt_4k_steps > 0:
+            adapt_m = run_4k_context_adaptation(
+                model,
+                adapt_4k_bin,
+                device,
+                target_seq_len=4096,
+                new_rope_theta=500_000.0,
+                steps=adapt_4k_steps,
+                batch_size=adapt_4k_batch,
+                grad_accum=adapt_4k_grad_accum,
+                seed=seed,
+            )
+            report["stages"]["context_4k_adaptation"] = adapt_m
+            save_checkpoint(model, out_dir / "meiiie_1b_v4_base_4k.pt", adapt_m)
+        else:
+            extend_model_context_length(model, target_seq_len=4096, new_rope_theta=500_000.0)
 
     # Stage 0: Cross-lab UTF-8 BPB on Truyện Kiều probe
     bpb_res = evaluate_cross_lab_bpb_texts(
@@ -269,6 +369,10 @@ def main() -> None:
     ap.add_argument("--rlvr-train", type=Path, required=True)
     ap.add_argument("--out-dir", type=Path, required=True)
     ap.add_argument("--extend-4k", action="store_true")
+    ap.add_argument("--adapt-4k-bin", type=Path, default=None, help="Packed uint16 .bin shard for real 4K RoPE adaptation")
+    ap.add_argument("--adapt-4k-steps", type=int, default=300)
+    ap.add_argument("--adapt-4k-batch", type=int, default=2)
+    ap.add_argument("--adapt-4k-grad-accum", type=int, default=8)
     ap.add_argument("--sft-steps", type=int, default=1200)
     ap.add_argument("--sft-batch", type=int, default=8)
     ap.add_argument("--sft-grad-accum", type=int, default=4)
@@ -295,6 +399,10 @@ def main() -> None:
         out_dir=args.out_dir,
         device=device,
         extend_4k=args.extend_4k,
+        adapt_4k_bin=args.adapt_4k_bin,
+        adapt_4k_steps=args.adapt_4k_steps,
+        adapt_4k_batch=args.adapt_4k_batch,
+        adapt_4k_grad_accum=args.adapt_4k_grad_accum,
         sft_steps=args.sft_steps,
         sft_batch=args.sft_batch,
         sft_grad_accum=args.sft_grad_accum,

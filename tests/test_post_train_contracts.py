@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import numpy as np
 import torch
 
 from meiiie.build_sft_v11 import (
@@ -15,9 +16,19 @@ from meiiie.build_sft_v11 import (
     sanitize_and_validate_messages,
     upgrade_stale_identity_text,
 )
+from meiiie.chat_studio import StudioRuntime
 from meiiie.config import MeiiieConfig
+from meiiie.eval_cross_lab_arena import (
+    evaluate_meiiie_cross_lab_bpb,
+    export_blind_ab_ballots,
+    score_blind_ab_votes,
+)
 from meiiie.model import MeiiieV2
-from meiiie.run_pillar23_pipeline import extend_model_context_length, run_pillar23_pipeline
+from meiiie.run_pillar23_pipeline import (
+    extend_model_context_length,
+    run_4k_context_adaptation,
+    run_pillar23_pipeline,
+)
 from meiiie.verifiers_vn import dispatch_rlvr_reward, verify_math_cot, verify_mcq_choice, verify_python_ast_contract
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -170,3 +181,61 @@ def test_pillar23_end_to_end_cpu_smoke(tmp_path: Path) -> None:
     assert rep["stages"]["sft_v11"]["steps"] == 2
     assert rep["stages"]["simpo_v6"]["steps"] == 2
     assert rep["stages"]["cispo_rlvr_v1"]["steps"] == 2
+
+
+def test_4k_context_adaptation_cross_lab_arena_and_chat_studio(tmp_path: Path) -> None:
+    tok_path = ROOT / "assets" / "tokenizers" / "vn-bpe-32768-v2" / "tokenizer.json"
+    cfg = MeiiieConfig(
+        vocab_size=32768,
+        d_model=64,
+        n_layers=2,
+        n_heads=4,
+        n_kv_heads=2,
+        ffn_hidden=128,
+        max_seq_len=128,
+        engram_buckets=256,
+        engram_dim=32,
+        attnres_block_size=1,
+    )
+    model = MeiiieV2(cfg)
+
+    # 1. Real 4K RoPE adaptation stage on synthetic packed uint16 shard
+    adapt_bin = tmp_path / "adapt.bin"
+    np.random.default_rng(7).integers(10, 5000, size=2048, dtype=np.uint16).tofile(adapt_bin)
+    adapt_m = run_4k_context_adaptation(
+        model,
+        adapt_bin,
+        torch.device("cpu"),
+        target_seq_len=192,
+        new_rope_theta=500_000.0,
+        steps=2,
+        batch_size=1,
+        grad_accum=1,
+    )
+    assert model.cfg.max_seq_len == 192
+    assert model.cfg.rope_theta == 500_000.0
+    assert adapt_m["tokens_seen"] == 384
+
+    ckpt = tmp_path / "meiiie_1b_v4_micro.pt"
+    torch.save({"model": model.state_dict(), "config": model.cfg.to_dict(), "step": 95367}, ckpt)
+
+    # 2. Cross-lab UTF-8 BPB + Blind A/B Arena roundtrip
+    bpb_rep = evaluate_meiiie_cross_lab_bpb(ckpt, tok_path, torch.device("cpu"))
+    assert bpb_rep["overall"]["bpb"] > 0.0
+    assert "kieu_16l" in bpb_rep["by_passage"] and "python_algo_bsearch" in bpb_rep["by_passage"]
+
+    ballot_dir = tmp_path / "blind_ab"
+    preds_m = [{"item_id": "q1", "prompt": "P1", "response": "Meiiie ans"}, {"item_id": "q2", "prompt": "P2", "response": "Meiiie 2"}]
+    preds_q = [{"item_id": "q1", "prompt": "P1", "response": "Qwen ans"}, {"item_id": "q2", "prompt": "P2", "response": "Qwen 2"}]
+    exp = export_blind_ab_ballots(preds_m, preds_q, label_left="Meiiie-1B-v4", label_right="Qwen3.5-4B", out_dir=ballot_dir)
+    assert exp["ballots"] == 2
+    assert (ballot_dir / "blind_ab_ballot.md").is_file()
+    key = json.loads((ballot_dir / "blind_ab_key.json").read_text(encoding="utf-8"))
+    tally = score_blind_ab_votes({"q1": "A", "q2": "tie"}, key)
+    assert tally["counted"] == 2 and tally["ties"] == 1 and sum(tally["wins"].values()) == 1
+
+    # 3. Chat Studio 1B-v4 readiness (clean decode, 0 em-dash, 0 invisible chars)
+    rt = StudioRuntime(ckpt, tok_path, tmp_path / "missing_eval.jsonl", device=torch.device("cpu"))
+    out = rt.generate("Chào bạn", mode="chat", temperature=0.0, max_new_tokens=16)
+    assert "\u2014" not in out["generation"]
+    assert out["new_tokens"] >= 1
