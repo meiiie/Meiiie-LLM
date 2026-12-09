@@ -18,7 +18,7 @@ from meiiie.build_sft_v11 import (
 from meiiie.config import MeiiieConfig
 from meiiie.model import MeiiieV2
 from meiiie.run_pillar23_pipeline import extend_model_context_length, run_pillar23_pipeline
-from meiiie.verifiers_vn import dispatch_rlvr_reward, verify_mcq_choice, verify_python_ast_contract
+from meiiie.verifiers_vn import dispatch_rlvr_reward, verify_math_cot, verify_mcq_choice, verify_python_ast_contract
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -68,6 +68,9 @@ def test_verifiers_mcq_and_python_ast_contracts() -> None:
     # Verify dispatch wiring
     assert dispatch_rlvr_reward("Đáp án đúng: C", {"task_type": "mcq", "prompt": "Q", "spec": {"answer": "C"}}) == 1.0
     assert dispatch_rlvr_reward(good_bsearch, {"task_type": "python_ast", "prompt": "Q", "spec": spec}) == 1.0
+    assert verify_math_cot("Bước 1: 400 * 0.75 = 300.\nBước 2: 300 * 0.9 = 270.\nKết quả: 270", {"answer": "270"}) == 1.0
+    assert verify_math_cot("Bước 1: 400 - 25 = 375.\nKết quả: 375", {"answer": "270"}) == -0.5
+    assert dispatch_rlvr_reward("Kết quả: 10", {"task_type": "math_cot", "prompt": "Q", "spec": {"answer": "10"}}) == 1.0
 
 
 def test_sft_v11_and_pillar23_packs_hold_invariants() -> None:

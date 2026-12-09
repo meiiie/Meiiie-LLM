@@ -320,8 +320,8 @@ def build_rlvr_cispo_v1(
             if not q or not gold:
                 continue
             row = {
-                "task_type": "math",
-                "prompt": f"{q}\nHãy giải ngắn gọn từng bước và chốt đáp số cuối cùng.",
+                "task_type": "math_cot",
+                "prompt": f"{q}\nHãy giải ngắn gọn từng bước và chốt dòng cuối: Kết quả: <số>",
                 "spec": {"answer": gold, "tol": 1e-4},
                 "source_id": str(obj.get("id", "vault_math")),
             }

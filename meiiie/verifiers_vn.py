@@ -501,6 +501,41 @@ def verify_extractive_summary(response: str, spec: Mapping) -> float:
     return 1.0 if positions == sorted(positions) else -1.0
 
 
+def verify_math_cot(response: str, spec: Mapping, *, prompt: str = "") -> float:
+    """Deterministic verifier for multi-step Vietnamese CoT math RLVR.
+
+    Accepts step-by-step reasoning ending with an explicit concluding line
+    (e.g. 'Kết quả: 270', 'Đáp số: 270', 'Đáp án: 270', or numeric value on the last line),
+    while rejecting AI slop, loops, or wrong final answers.
+    """
+    if _invalid(prompt, response):
+        return -1.0
+    expected_raw = spec["answer"]
+    expected = _quantity(_norm(expected_raw)) if isinstance(expected_raw, str) else Decimal(str(expected_raw))
+    if expected is None or not expected.is_finite():
+        raise ValueError(f"Invalid math_cot expected answer: {expected_raw!r}")
+    tol = Decimal(str(spec.get("tol", 1e-4)))
+
+    text = unicodedata.normalize("NFC", response.strip())
+    # 1. Prefer explicit final conclusion marker
+    markers = re.findall(
+        r"(?:kết quả|đáp số|đáp án(?:\s+cuối cùng)?|trả lời)\s*[:：là=]*\s*([^\n]+)",
+        text,
+        flags=re.IGNORECASE,
+    )
+    cand_lines = [markers[-1]] if markers else [ln.strip() for ln in text.splitlines() if ln.strip()][-1:]
+    for cand in cand_lines:
+        # Extract last numeric literal in the concluding clause
+        nums = re.findall(r"[-+]?\d+(?:[.,]\d+)?(?:/\d+)?", cand)
+        if not nums:
+            continue
+        raw_num = nums[-1].replace(",", ".") if nums[-1].count(",") == 1 and len(nums[-1].split(",")[1]) != 3 else nums[-1].replace(",", "")
+        val = _quantity(raw_num)
+        if val is not None and val.is_finite():
+            return 1.0 if abs(val - expected) <= tol else -0.5
+    return -1.0
+
+
 def verify_mcq_choice(response: str, spec: Mapping, *, prompt: str = "") -> float:
     """Deterministic multiple-choice verifier (A/B/C/D) for Vietnamese causal STEM RLVR."""
     expected = str(spec["answer"]).strip().upper()
@@ -622,6 +657,8 @@ def dispatch_rlvr_reward(response: str, record: Mapping) -> float:
         return float(base)
     if task == "math":
         return verify_math_numeric(response, expected=spec["answer"], tol=spec.get("tol", 1e-6))
+    if task == "math_cot":
+        return verify_math_cot(response, spec, prompt=prompt)
     if task == "mcq":
         return verify_mcq_choice(response, spec, prompt=prompt)
     if task == "python_ast":
