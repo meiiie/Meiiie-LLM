@@ -231,6 +231,23 @@ def expand_engram_state_dict(state_dict, old_buckets: int, new_buckets: int):
     return expanded
 
 
+FP16_BRANCH_OUT_SCALE = 16.0
+
+
+def _branch_out_proj(proj: nn.Linear, x: torch.Tensor) -> torch.Tensor:
+    """Residual-branch output projection that cannot overflow FP16 autocast.
+
+    Every consumer of the residual stream is RMS-normalized, so nothing bounds its scale and
+    o_proj/down_proj/mem_proj outputs keep growing during training (>65504 by ~650 steps at 60M on T4).
+    Under FP16 autocast, run the matmul on x/S and rescale in FP32: same math, S x headroom.
+    BF16/FP32 and non-autocast paths are untouched.
+    """
+    if x.dtype != torch.float16 or not torch.is_autocast_enabled(x.device.type):
+        return proj(x)
+    s = FP16_BRANCH_OUT_SCALE
+    return proj(x * (1.0 / s)).float() * s
+
+
 class EngramLite(nn.Module):
     """Context-gated O(1) hashed bigram conditional memory (DeepSeek Engram / BigramHash)."""
 
@@ -261,11 +278,22 @@ class EngramLite(nn.Module):
     def _mix(self, h, input_ids, prev_ids, valid):
         # Deterministic causal hash of (prev_token, curr_token)
         hashed = ((prev_ids * 1000003) ^ (input_ids * 9176)) % self.buckets
-        mem = self.mem_proj(self.table(hashed).to(h.dtype))
+        mem = _branch_out_proj(self.mem_proj, self.table(hashed).to(h.dtype))
         if valid is not None:
             mem = mem * valid
         gate = torch.sigmoid(self.gate_proj(self.gate_norm(h)))
         return h + gate * mem
+
+
+def _start_partial(delta: torch.Tensor) -> torch.Tensor:
+    """Open a Block AttnRes accumulator, widening FP16 deltas to FP32.
+
+    The partial sums up to 2 * attnres_block_size branch outputs. Small models grow
+    "massive activations" (~2e4 per branch after a few hundred steps), so the FP16 sum
+    exceeds 65504 and turns into inf on FP16-only GPUs (T4, P100, V100). BF16/FP32
+    deltas are left untouched so those training paths are unchanged.
+    """
+    return delta.float() if delta.dtype == torch.float16 else delta
 
 
 class BlockAttnRes(nn.Module):
@@ -390,7 +418,7 @@ class GQAAttention(nn.Module):
                 out = F.scaled_dot_product_attention(q, k_exp, v_exp, is_causal=is_causal)
 
         out = out.transpose(1, 2).contiguous().view(B, T, self.n_heads * self.head_dim)
-        return self.o_proj(out)
+        return _branch_out_proj(self.o_proj, out)
 
     def forward(self, x, cos, sin, attn_mask, v0):
         q, k, v, v_layer0 = self._project(x, cos, sin, v0)
@@ -417,9 +445,9 @@ class FeedForward(nn.Module):
         if self.mlp_type == "swiglu":
             if self.fused_projections:
                 gate, up = self.gate_up_proj(x).chunk(2, dim=-1)
-                return self.down_proj(F.silu(gate) * up)
-            return self.down_proj(F.silu(self.gate_proj(x)) * self.up_proj(x))
-        return self.down_proj(F.relu(self.up_proj(x)).pow(2))
+                return _branch_out_proj(self.down_proj, F.silu(gate) * up)
+            return _branch_out_proj(self.down_proj, F.silu(self.gate_proj(x)) * self.up_proj(x))
+        return _branch_out_proj(self.down_proj, F.relu(self.up_proj(x)).pow(2))
 
 
 class TransformerBlock(nn.Module):
@@ -566,7 +594,7 @@ class MeiiieV2(nn.Module):
             if self.cfg.use_attnres:
                 h_in = layer.attn_res(blocks, partial) if layer.attn_res is not None else blocks[0]
                 delta_a, v0 = layer.forward_delta_attn(h_in, cos, sin, attn_mask, doc_ids, v0)
-                partial = delta_a if partial is None else (partial + delta_a)
+                partial = _start_partial(delta_a) if partial is None else (partial + delta_a)
 
                 h_mlp_in = layer.mlp_res(blocks, partial)
                 delta_m = layer.forward_delta_mlp(h_mlp_in, doc_ids)
@@ -802,7 +830,7 @@ class MeiiieV2(nn.Module):
             # causal triangle starts at zero and is only suitable for prefill.
             delta = layer.attn._attend(q, k, v, attn_mask, is_causal=start == 0 and attn_mask is None)
             if layer.use_attnres:
-                partial = delta if partial is None else partial + delta
+                partial = _start_partial(delta) if partial is None else partial + delta
                 h = layer.mlp_res(blocks, partial)
             else:
                 h = h + delta

@@ -127,3 +127,91 @@ def test_fused_projections_exact_parity_and_blackwell_1b_v4_preset() -> None:
     assert c1b.head_dim == 128
     assert c1b.d_model % 256 == 0 and c1b.ffn_hidden % 256 == 0
     assert c1b.fused_projections is True
+
+
+def test_attnres_partial_survives_fp16_massive_activations() -> None:
+    """Block AttnRes sums several branch outputs; in FP16 ~2e4 per branch overflows 65504."""
+    from meiiie.model import _start_partial
+
+    deltas = [torch.full((1, 2, 4), 21_000.0, dtype=torch.float16) for _ in range(4)]
+    naive = deltas[0]
+    for d in deltas[1:]:
+        naive = naive + d
+    assert not torch.isfinite(naive).all()  # the failure seen at step 398 on Kaggle T4
+
+    partial = _start_partial(deltas[0])
+    for d in deltas[1:]:
+        partial = partial + d
+    assert partial.dtype == torch.float32
+    # 21000 rounds to 20992 in FP16; FP32 accumulation then sums it exactly.
+    assert torch.isfinite(partial).all() and partial.max().item() == 4 * deltas[0].max().item()
+
+
+def test_attnres_partial_keeps_bf16_and_fp32_dtypes() -> None:
+    from meiiie.model import _start_partial
+
+    for dtype in (torch.bfloat16, torch.float32):
+        assert _start_partial(torch.ones(2, dtype=dtype)).dtype == dtype
+
+
+def test_attnres_fp32_scores_survive_fp16_autocast() -> None:
+    """Under FP16 autocast an FP32 partial above 65504 must not be downcast in the score matmul."""
+    from meiiie.model import BlockAttnRes
+
+    mod = BlockAttnRes(4)
+    with torch.no_grad():
+        mod.query.fill_(1.0)
+    blocks = [torch.full((1, 2, 4), 1.0)]
+    partial = torch.full((1, 2, 4), 70_000.0)
+    with torch.autocast(device_type="cpu", dtype=torch.float16):
+        out = mod(blocks, partial)
+    assert out.dtype == torch.float32
+    assert torch.isfinite(out).all()
+
+
+def test_branch_out_proj_survives_fp16_autocast_overflow() -> None:
+    """o_proj/down_proj outputs beyond 65504 must stay finite and correct under FP16 autocast."""
+    from torch import nn
+
+    from meiiie.model import _branch_out_proj
+
+    torch.manual_seed(0)
+    proj = nn.Linear(8, 4, bias=False)
+    with torch.no_grad():
+        proj.weight.fill_(1.0)
+    x = torch.full((2, 8), 10_000.0)  # true output 80000 > fp16 max
+    with torch.autocast(device_type="cpu", dtype=torch.float16):
+        naive = proj(x.half())
+        safe = _branch_out_proj(proj, x.half())
+    assert not torch.isfinite(naive).all()
+    assert safe.dtype == torch.float32 and torch.isfinite(safe).all()
+    assert torch.allclose(safe, torch.full_like(safe, 80_000.0), rtol=1e-3)
+
+
+def test_branch_out_proj_is_identity_outside_fp16_autocast() -> None:
+    from torch import nn
+
+    from meiiie.model import _branch_out_proj
+
+    proj = nn.Linear(8, 4, bias=False)
+    x = torch.randn(3, 8)
+    assert torch.equal(_branch_out_proj(proj, x), proj(x))
+    with torch.autocast(device_type="cpu", dtype=torch.bfloat16):
+        assert torch.equal(_branch_out_proj(proj, x.bfloat16()), proj(x.bfloat16()))
+
+
+def test_full_model_fp16_autocast_survives_branch_outputs_beyond_fp16_range() -> None:
+    """End-to-end: every unnormalized residual write exceeds 65504, loss and grads stay finite."""
+    torch.manual_seed(3)
+    cfg = get_preset("meiiie-micro", vocab_size=128, max_seq_len=32)
+    model = MeiiieV2(cfg)
+    with torch.no_grad():
+        for name, p in model.named_parameters():
+            if name.endswith(("o_proj.weight", "down_proj.weight", "mem_proj.weight")):
+                p.normal_(0.0, 1.0).mul_(6000.0)  # fails without the fix, passes with it
+    ids = torch.randint(0, 128, (2, 16))
+    with torch.autocast(device_type="cpu", dtype=torch.float16):
+        out = model(ids, targets=ids)
+    assert torch.isfinite(out["loss"])
+    out["loss"].backward()
+    assert all(torch.isfinite(p.grad).all() for p in model.parameters() if p.grad is not None)
