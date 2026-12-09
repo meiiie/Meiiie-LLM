@@ -115,11 +115,25 @@ def apply_outer_nesterov_step(
     outer_lr: float = 0.7,
     outer_momentum: float = 0.7,
     delta_weights: list[float] | None = None,
+    fednova_step_counts: list[int] | None = None,
 ) -> tuple[dict[str, torch.Tensor], dict[str, torch.Tensor]]:
-    """Apply exact DiLoCo / MuLoCo Outer SGD with Nesterov momentum across K worker deltas in FP32."""
+    """Apply exact DiLoCo / MuLoCo Outer SGD with Nesterov momentum across K worker deltas in FP32.
+
+    When `fednova_step_counts=[H_1, ..., H_K]` is passed for heterogeneous GPUs (e.g. A100 H=150
+    paired with Blackwell G4 H=230), each raw delta already equals `H_i * g_i`. Exact sample-weighted
+    FedNova aggregation computes `mean(H) * (sum_i delta_i / sum_i H_i) = (1/K) * sum_i delta_i`,
+    avoiding the `H_i^2` over-weighting skew of multiplying raw deltas by `H_i`.
+    """
     if not worker_deltas:
         raise ValueError("worker_deltas must contain at least 1 worker delta")
-    if delta_weights is not None:
+    if fednova_step_counts is not None:
+        if len(fednova_step_counts) != len(worker_deltas) or any(int(h) <= 0 for h in fednova_step_counts):
+            raise ValueError("fednova_step_counts must match worker_deltas with strictly positive step counts")
+        total_h = float(sum(int(h) for h in fednova_step_counts))
+        mean_h = total_h / float(len(fednova_step_counts))
+        # Each worker delta_i = H_i * g_i, so alpha = mean_h / total_h = 1 / K gives exact sample-weighted FedNova.
+        norm_w = [mean_h / total_h] * len(worker_deltas)
+    elif delta_weights is not None:
         if len(delta_weights) != len(worker_deltas) or sum(delta_weights) <= 0:
             raise ValueError("delta_weights must match worker_deltas with positive sum")
         total_w = float(sum(delta_weights))

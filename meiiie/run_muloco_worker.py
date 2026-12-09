@@ -1518,7 +1518,7 @@ def run_muloco_loop(args: argparse.Namespace) -> None:
                     outer_buf,
                     outer_lr=args.outer_lr,
                     outer_momentum=args.outer_momentum,
-                    delta_weights=[float(s) for s in delta_steps],
+                    fednova_step_counts=[int(s) for s in delta_steps],
                 )
                 save_outer_momentum_state(outer_buf_path, cur_round, next_buf)
                 load_weights_inplace(rt["raw_model"], next_sd_fp32)

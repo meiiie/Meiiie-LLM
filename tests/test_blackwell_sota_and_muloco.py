@@ -60,6 +60,22 @@ def test_muloco_delta_and_outer_nesterov_math() -> None:
     assert torch.isfinite(next_sd2["w"]).all()
     assert torch.allclose(buf2["w"], 0.7 * buf1["w"] + d0["w"].float(), atol=2e-2)
 
+    # Exact FedNova unbiased aggregation across heterogeneous GPU local steps (A100 H=150, G4 H=230, H100 H=315)
+    # True per-step gradients: g0=1.0, g1=3.0, g2=2.0 -> raw deltas delta_i = H_i * g_i
+    steps_het = [150, 230, 315]
+    raw_het = [
+        {"w": torch.tensor([[150.0 * 1.0, 150.0 * 2.0]])},
+        {"w": torch.tensor([[230.0 * 3.0, 230.0 * 2.0]])},
+        {"w": torch.tensor([[315.0 * 2.0, 315.0 * 2.0]])},
+    ]
+    _, buf_fn = apply_outer_nesterov_step(
+        base, raw_het, None, outer_lr=0.5, outer_momentum=0.0, fednova_step_counts=steps_het
+    )
+    mean_h = sum(steps_het) / len(steps_het)
+    expected_col0 = mean_h * (150.0 * 1.0 + 230.0 * 3.0 + 315.0 * 2.0) / sum(steps_het)
+    expected_col1 = mean_h * 2.0  # Constant gradient must have ZERO H_i^2 norm inflation!
+    assert torch.allclose(buf_fn["w"], torch.tensor([[expected_col0, expected_col1]]), atol=1e-3)
+
 
 def test_model_liger_flag_falls_back_cleanly_on_cpu() -> None:
     cfg = MeiiieConfig(
