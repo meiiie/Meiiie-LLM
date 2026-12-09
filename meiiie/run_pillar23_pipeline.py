@@ -24,12 +24,14 @@ import numpy as np
 import torch
 from tokenizers import Tokenizer
 
+from meiiie.build_sft_v11 import MIXED_ENGLISH_STUTTER_RE
 from meiiie.chat_format import decode_assistant_reply, format_messages_prompt, get_stop_token_ids
 from meiiie.config import MeiiieConfig
-from meiiie.eval_vn import evaluate_cross_lab_bpb_texts
+from meiiie.eval_vn import cadence_byte_and_slop_audit, evaluate_cross_lab_bpb_texts
 from meiiie.model import MeiiieV2, build_rope_cache
 from meiiie.post_train import run_grpo, run_sft_stage, run_simpo_stage
 from meiiie.tokenizer_v2 import KIEU_BENCHMARK
+from meiiie.verifiers_vn import _FILLER as _ROBOTIC_FILLER_RE, dispatch_rlvr_reward
 
 
 def load_jsonl(path: Path) -> list[dict]:
@@ -149,6 +151,22 @@ def run_4k_context_adaptation(
     }
 
 
+def audit_humanities_draft_failure(draft: str) -> tuple[bool, list[str]]:
+    """Detect real humanities/literary draft failures (slop, loops, stutter) with 0% foreign teacher."""
+    text = (draft or "").strip()
+    reasons: list[str] = []
+    if len(text) < 12:
+        reasons.append("too_short")
+    audit = cadence_byte_and_slop_audit(text)
+    if not audit["passed"]:
+        reasons.extend(audit["issues"])
+    if MIXED_ENGLISH_STUTTER_RE.search(text):
+        reasons.append("english_stutter")
+    if _ROBOTIC_FILLER_RE.search(text):
+        reasons.append("robotic_filler")
+    return len(reasons) > 0, reasons
+
+
 @torch.no_grad()
 def mine_onpolicy_simpo_pairs(
     model: MeiiieV2,
@@ -160,15 +178,21 @@ def mine_onpolicy_simpo_pairs(
     max_new_tokens: int = 160,
     temperature: float = 0.7,
     top_p: float = 0.9,
+    failure_upsample: int = 2,
     seed: int = 20261209,
 ) -> list[dict]:
-    """Cadence-9B style On-Policy Contrastive SimPO mining: SFT live drafts vs pure VN chosen."""
+    """Cadence-9B + Capability-Aware Failure Mining for pure Vietnamese Humanities SimPO v6.
+
+    Upsamples on-policy drafts where the SFT model exhibits AI slop, trigram repetition loops,
+    or mixed-English stutter so SimPO concentrates updates on real defects without foreign teachers.
+    """
     rng = random.Random(seed)
     pool = list(seeds)
     rng.shuffle(pool)
     eos_id = tok.token_to_id("<eos>") or 3
     stop_ids = get_stop_token_ids(tok)
     mined: list[dict] = []
+    upsample_n = max(1, int(failure_upsample))
     model.eval()
     for row in pool:
         if len(mined) >= max_pairs:
@@ -195,16 +219,89 @@ def mine_onpolicy_simpo_pairs(
         draft = decode_assistant_reply(tok, gen[0, len(p_ids) :].tolist()).strip()
         if not draft or draft.lower() == chosen.lower():
             continue
-        mined.append(
-            {
-                "domain_tag": row.get("domain_tag", "<|hoithoai|>"),
-                "messages": msgs,
-                "chosen": chosen,
-                "rejected": draft,
-                "source": f"onpolicy_{row.get('source', 'cadence')}",
-            }
-        )
+        is_fail, reasons = audit_humanities_draft_failure(draft)
+        pair = {
+            "domain_tag": row.get("domain_tag", "<|hoithoai|>"),
+            "messages": msgs,
+            "chosen": chosen,
+            "rejected": draft,
+            "source": f"onpolicy_fail_{row.get('source', 'cadence')}" if is_fail else f"onpolicy_{row.get('source', 'cadence')}",
+            "failure_reasons": reasons,
+        }
+        copies = upsample_n if is_fail else 1
+        for _ in range(copies):
+            if len(mined) >= max_pairs:
+                break
+            mined.append(dict(pair))
     return mined
+
+
+@torch.no_grad()
+def mine_rlvr_failure_curriculum(
+    model: MeiiieV2,
+    tok,
+    rlvr_rows: list[dict],
+    device: torch.device,
+    *,
+    probe_n: int = 160,
+    max_new_tokens: int = 128,
+    failure_upsample: int = 2,
+    seed: int = 20261209,
+) -> tuple[list[dict], dict]:
+    """Capability-Aware STEM/Verifier Failure Mining before MiniMax CISPO RLVR.
+
+    Probes `probe_n` prompts with deterministic verifiers and upsamples failed items (`reward <= 0`)
+    so RLVR spends GPU compute on unsolved STEM/verifier weaknesses rather than easy solved prompts.
+    """
+    if probe_n <= 0 or not rlvr_rows:
+        return list(rlvr_rows), {"probed": 0, "failed": 0, "upsampled_added": 0}
+    rng = random.Random(seed)
+    indices = list(range(len(rlvr_rows)))
+    rng.shuffle(indices)
+    probe_indices = indices[: min(probe_n, len(rlvr_rows))]
+    eos_id = tok.token_to_id("<eos>") or 3
+    stop_ids = get_stop_token_ids(tok)
+    extra: list[dict] = []
+    failed_count = 0
+    extra_copies = max(0, int(failure_upsample) - 1)
+    model.eval()
+
+    for idx in probe_indices:
+        row = rlvr_rows[idx]
+        prompt = str(row.get("prompt", "")).strip()
+        if not prompt:
+            continue
+        prompt_text = format_messages_prompt(
+            [{"role": "user", "content": prompt}],
+            domain_tag=row.get("domain_tag", "<|hoithoai|>"),
+        )
+        p_ids = tok.encode(prompt_text, add_special_tokens=False).ids
+        if not p_ids or len(p_ids) >= model.cfg.max_seq_len - 16:
+            continue
+        x = torch.tensor([p_ids], dtype=torch.long, device=device)
+        gen = model.generate(
+            x,
+            max_new_tokens=min(max_new_tokens, model.cfg.max_seq_len - len(p_ids)),
+            temperature=0.0,
+            top_p=1.0,
+            repetition_penalty=1.0,
+            eos_token_id=eos_id,
+            stop_token_ids=stop_ids,
+            use_cache=True,
+        )
+        reply = decode_assistant_reply(tok, gen[0, len(p_ids) :].tolist()).strip()
+        reward = float(dispatch_rlvr_reward(reply, row))
+        if reward <= 0.0:
+            failed_count += 1
+            for _ in range(extra_copies):
+                extra.append(dict(row))
+
+    combined = list(rlvr_rows) + extra
+    return combined, {
+        "probed": len(probe_indices),
+        "failed": failed_count,
+        "upsampled_added": len(extra),
+    }
 
 
 def run_pillar23_pipeline(
@@ -236,6 +333,7 @@ def run_pillar23_pipeline(
     cispo_group: int = 4,
     cispo_max_new: int = 128,
     cispo_lr: float = 1.5e-5,
+    rlvr_failure_probe_n: int = 160,
     seed: int = 20261209,
 ) -> dict:
     t0 = time.perf_counter()
@@ -328,8 +426,17 @@ def run_pillar23_pipeline(
     report["stages"]["simpo_v6"] = simpo_m
     save_checkpoint(model, out_dir / "meiiie_1b_v4_simpo_v6.pt", simpo_m)
 
-    # Stage 3: MiniMax CISPO Verifier RLVR
+    # Stage 3: MiniMax CISPO Verifier RLVR (with Capability-Aware STEM/Verifier Failure Mining)
     rlvr_rows = load_jsonl(rlvr_train)
+    rlvr_rows, rlvr_mine_stats = mine_rlvr_failure_curriculum(
+        model,
+        tok,
+        rlvr_rows,
+        device,
+        probe_n=rlvr_failure_probe_n,
+        max_new_tokens=cispo_max_new,
+        seed=seed + 3,
+    )
     cispo_m = run_grpo(
         model,
         tok,
@@ -348,6 +455,7 @@ def run_pillar23_pipeline(
         clip_eps_high=0.28,
         rl_epochs=2,
     )
+    cispo_m["failure_curriculum"] = rlvr_mine_stats
     report["stages"]["cispo_rlvr_v1"] = cispo_m
     save_checkpoint(model, out_dir / "meiiie_1b_v4_cispo_v1.pt", cispo_m)
 
@@ -386,6 +494,7 @@ def main() -> None:
     ap.add_argument("--cispo-group", type=int, default=4)
     ap.add_argument("--cispo-max-new", type=int, default=128)
     ap.add_argument("--cispo-lr", type=float, default=1.5e-5)
+    ap.add_argument("--rlvr-failure-probe-n", type=int, default=160)
     args = ap.parse_args()
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     rep = run_pillar23_pipeline(
@@ -416,6 +525,7 @@ def main() -> None:
         cispo_group=args.cispo_group,
         cispo_max_new=args.cispo_max_new,
         cispo_lr=args.cispo_lr,
+        rlvr_failure_probe_n=args.rlvr_failure_probe_n,
     )
     print(json.dumps(rep, ensure_ascii=False, indent=2))
 

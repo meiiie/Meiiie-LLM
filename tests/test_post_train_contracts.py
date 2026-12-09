@@ -25,6 +25,7 @@ from meiiie.eval_cross_lab_arena import (
 )
 from meiiie.model import MeiiieV2
 from meiiie.run_pillar23_pipeline import (
+    audit_humanities_draft_failure,
     extend_model_context_length,
     run_4k_context_adaptation,
     run_pillar23_pipeline,
@@ -172,6 +173,7 @@ def test_pillar23_end_to_end_cpu_smoke(tmp_path: Path) -> None:
         cispo_steps=2,
         cispo_group=2,
         cispo_max_new=16,
+        rlvr_failure_probe_n=4,
     )
     assert (out_dir / "meiiie_1b_v4_sft_v11.pt").is_file()
     assert (out_dir / "meiiie_1b_v4_simpo_v6.pt").is_file()
@@ -181,6 +183,21 @@ def test_pillar23_end_to_end_cpu_smoke(tmp_path: Path) -> None:
     assert rep["stages"]["sft_v11"]["steps"] == 2
     assert rep["stages"]["simpo_v6"]["steps"] == 2
     assert rep["stages"]["cispo_rlvr_v1"]["steps"] == 2
+    assert rep["stages"]["cispo_rlvr_v1"]["failure_curriculum"]["probed"] == 4
+
+    # Verify humanities draft failure detector (0% foreign teacher)
+    fail_clean, reasons_clean = audit_humanities_draft_failure(
+        "Chiều buông xuống xóm nhỏ, gió đồng thổi rì rào qua rặng tre xanh."
+    )
+    assert not fail_clean and reasons_clean == []
+    fail_slop, reasons_slop = audit_humanities_draft_failure(
+        "Chắc chắn rồi! Hy vọng điều này hữu ích cho bạn."
+    )
+    assert fail_slop and len(reasons_slop) >= 1
+    fail_stutter, reasons_stutter = audit_humanities_draft_failure(
+        "Ông ấy cứ nod đầu nod nod suốt cả buổi chiều."
+    )
+    assert fail_stutter and "english_stutter" in reasons_stutter
 
 
 def test_4k_context_adaptation_cross_lab_arena_and_chat_studio(tmp_path: Path) -> None:
