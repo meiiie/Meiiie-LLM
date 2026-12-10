@@ -924,6 +924,7 @@ def _train_inner_round(
     nan_streak = 0
     t0 = time.perf_counter()
     last_log_t = t0
+    last_hb_t = t0
     last_log_i = 0
     last_ce = 0.0
 
@@ -1016,8 +1017,10 @@ def _train_inner_round(
             rt["ema_updates"] = int(rt.get("ema_updates", 0)) + 1
 
         done = local_i + 1
-        if heartbeat_fn is not None and (done % 25 == 0 or done == local_steps):
+        now_hb = time.perf_counter()
+        if heartbeat_fn is not None and (done % 10 == 0 or done == local_steps or (now_hb - last_hb_t) >= 60.0):
             heartbeat_fn(round_idx=cur_round, inner_step=done, local_steps=local_steps, status="training")
+            last_hb_t = now_hb
         if done == 1 or done % args.log_interval == 0 or done == local_steps:
             now = time.perf_counter()
             last_ce = float(acc_ce_t.item())
