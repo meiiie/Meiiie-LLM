@@ -693,8 +693,15 @@ def run_grpo(
     skipped_zero_adv = 0
     nat_loop_penalties = 0
 
+    valid_rows = [
+        row for row in prompt_rows
+        if 0 < len(tok.encode(rlvr_prompt_text(row), add_special_tokens=False).ids) <= model.cfg.max_seq_len
+    ]
+    if not valid_rows:
+        raise ValueError(f"No RLVR prompts fit within max_seq_len={model.cfg.max_seq_len}")
+
     for step in range(steps):
-        item = rng.choice(prompt_rows)
+        item = rng.choice(valid_rows)
         task, raw_user_prompt, _ = _rlvr_fields(item)
         prompt_text = rlvr_prompt_text(item)
         p_ids = tok.encode(prompt_text, add_special_tokens=False).ids
@@ -808,6 +815,10 @@ def run_grpo(
                 f"[{tag}] step {step+1}/{steps} | mean_r={mean_r:.3f} | max_r={max_r:.3f} | skip0={skipped_zero_adv}",
                 flush=True,
             )
+    if ref_model is not None:
+        del ref_model
+        if device.type == "cuda":
+            torch.cuda.empty_cache()
     task_metrics = {}
     for task, totals in sorted(by_task.items()):
         n = totals["rollouts"]

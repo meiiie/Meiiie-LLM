@@ -28,11 +28,38 @@ from tokenizers import Tokenizer
 from meiiie.build_sft_v11 import MIXED_ENGLISH_STUTTER_RE
 from meiiie.chat_format import decode_assistant_reply, format_messages_prompt, get_stop_token_ids
 from meiiie.config import MeiiieConfig
-from meiiie.eval_vn import cadence_byte_and_slop_audit, evaluate_cross_lab_bpb_texts
+from meiiie.eval_vn import (
+    cadence_byte_and_slop_audit,
+    detect_subject_opener_repetition,
+    evaluate_cross_lab_bpb_texts,
+)
 from meiiie.model import MeiiieV2, build_rope_cache
-from meiiie.post_train import run_grpo, run_sft_stage, run_simpo_stage
+from meiiie.post_train import (
+    _amp_context,
+    rlvr_passed,
+    rlvr_prompt_text,
+    run_grpo,
+    run_sft_stage,
+    run_simpo_stage,
+)
 from meiiie.tokenizer_v2 import KIEU_BENCHMARK
 from meiiie.verifiers_vn import _FILLER as _ROBOTIC_FILLER_RE, dispatch_rlvr_reward
+
+
+def _load_base_state_dict(model: MeiiieV2, state_dict: dict[str, torch.Tensor]) -> None:
+    """Strictly load a base checkpoint, stripping any torch.compile `_orig_mod.` prefix."""
+    cleaned = {
+        (k[10:] if k.startswith("_orig_mod.") else k): v
+        for k, v in state_dict.items()
+    }
+    res = model.load_state_dict(cleaned, strict=False)
+    # Only non-persistent RoPE caches are allowed to be missing/unexpected
+    bad_missing = [k for k in res.missing_keys if k not in {"rope_cos", "rope_sin"}]
+    bad_unexpected = [k for k in res.unexpected_keys if k not in {"rope_cos", "rope_sin"}]
+    if bad_missing or bad_unexpected:
+        raise RuntimeError(
+            f"Base checkpoint key mismatch: missing={bad_missing[:6]}, unexpected={bad_unexpected[:6]}"
+        )
 
 
 def load_jsonl(path: Path) -> list[dict]:
@@ -154,7 +181,8 @@ def run_4k_context_adaptation(
 
 def detect_span_repetition_loop(text: str, *, min_span_words: int = 2, max_span_words: int = 12, min_repeats: int = 3) -> bool:
     """Detect LFM3/Antidoom-style contiguous span repetition loops even in short generations."""
-    words = re.findall(r"[^\W_]+", (text or "").casefold())
+    stripped = re.sub(r"```.*?```|\$[^$\n]+\$", " ", text or "", flags=re.DOTALL)
+    words = re.findall(r"[^\W_]+", stripped.casefold())
     n = len(words)
     if n < min_span_words * min_repeats:
         return False
@@ -178,6 +206,8 @@ def audit_humanities_draft_failure(draft: str) -> tuple[bool, list[str]]:
         reasons.extend(audit["issues"])
     if detect_span_repetition_loop(text):
         reasons.append("span_repetition_loop")
+    if detect_subject_opener_repetition(text):
+        reasons.append("subject_opener_repetition")
     if MIXED_ENGLISH_STUTTER_RE.search(text):
         reasons.append("english_stutter")
     if _ROBOTIC_FILLER_RE.search(text):
@@ -211,6 +241,7 @@ def mine_onpolicy_simpo_pairs(
     stop_ids = get_stop_token_ids(tok)
     mined: list[dict] = []
     upsample_n = max(1, int(failure_upsample))
+    amp_ctx = _amp_context(device)
     model.eval()
     for row in pool:
         if len(mined) >= max_pairs:
@@ -224,16 +255,17 @@ def mine_onpolicy_simpo_pairs(
         if not p_ids or len(p_ids) >= model.cfg.max_seq_len - 16:
             continue
         x = torch.tensor([p_ids], dtype=torch.long, device=device)
-        gen = model.generate(
-            x,
-            max_new_tokens=min(max_new_tokens, model.cfg.max_seq_len - len(p_ids)),
-            temperature=temperature,
-            top_p=top_p,
-            repetition_penalty=1.05,
-            eos_token_id=eos_id,
-            stop_token_ids=stop_ids,
-            use_cache=True,
-        )
+        with amp_ctx:
+            gen = model.generate(
+                x,
+                max_new_tokens=min(max_new_tokens, model.cfg.max_seq_len - len(p_ids)),
+                temperature=temperature,
+                top_p=top_p,
+                repetition_penalty=1.05,
+                eos_token_id=eos_id,
+                stop_token_ids=stop_ids,
+                use_cache=True,
+            )
         draft = decode_assistant_reply(tok, gen[0, len(p_ids) :].tolist()).strip()
         if not draft or draft.lower() == chosen.lower():
             continue
@@ -281,42 +313,41 @@ def mine_rlvr_failure_curriculum(
     stop_ids = get_stop_token_ids(tok)
     extra: list[dict] = []
     failed_count = 0
+    probed_actual = 0
     extra_copies = max(0, int(failure_upsample) - 1)
+    amp_ctx = _amp_context(device)
     model.eval()
 
     for idx in probe_indices:
         row = rlvr_rows[idx]
-        prompt = str(row.get("prompt", "")).strip()
-        if not prompt:
-            continue
-        prompt_text = format_messages_prompt(
-            [{"role": "user", "content": prompt}],
-            domain_tag=row.get("domain_tag", "<|hoithoai|>"),
-        )
+        prompt_text = rlvr_prompt_text(row)
         p_ids = tok.encode(prompt_text, add_special_tokens=False).ids
         if not p_ids or len(p_ids) >= model.cfg.max_seq_len - 16:
             continue
+        probed_actual += 1
+        row_stop_ids = (eos_id,) if prompt_text.startswith("<|tho|>") else stop_ids
         x = torch.tensor([p_ids], dtype=torch.long, device=device)
-        gen = model.generate(
-            x,
-            max_new_tokens=min(max_new_tokens, model.cfg.max_seq_len - len(p_ids)),
-            temperature=0.0,
-            top_p=1.0,
-            repetition_penalty=1.0,
-            eos_token_id=eos_id,
-            stop_token_ids=stop_ids,
-            use_cache=True,
-        )
+        with amp_ctx:
+            gen = model.generate(
+                x,
+                max_new_tokens=min(max_new_tokens, model.cfg.max_seq_len - len(p_ids)),
+                temperature=0.0,
+                top_p=1.0,
+                repetition_penalty=1.0,
+                eos_token_id=eos_id,
+                stop_token_ids=row_stop_ids,
+                use_cache=True,
+            )
         reply = decode_assistant_reply(tok, gen[0, len(p_ids) :].tolist()).strip()
         reward = float(dispatch_rlvr_reward(reply, row))
-        if reward <= 0.0:
+        if not rlvr_passed(row, reply, reward):
             failed_count += 1
             for _ in range(extra_copies):
                 extra.append(dict(row))
 
     combined = list(rlvr_rows) + extra
     return combined, {
-        "probed": len(probe_indices),
+        "probed": probed_actual,
         "failed": failed_count,
         "upsampled_added": len(extra),
     }
@@ -352,18 +383,27 @@ def run_pillar23_pipeline(
     cispo_max_new: int = 128,
     cispo_lr: float = 1.5e-5,
     rlvr_failure_probe_n: int = 160,
+    checkpoint_blocks: bool | None = None,
     seed: int = 20261209,
 ) -> dict:
     t0 = time.perf_counter()
+    if device.type == "cuda":
+        torch.set_float32_matmul_precision("high")
     out_dir.mkdir(parents=True, exist_ok=True)
     tok = Tokenizer.from_file(str(tokenizer_path))
 
     obj = torch.load(base_ckpt, map_location="cpu", weights_only=False)
     cfg = MeiiieConfig(**obj["config"])
     model = MeiiieV2(cfg)
-    model.load_state_dict(obj["model"], strict=False)
+    _load_base_state_dict(model, obj["model"])
     model = model.to(device=device)
-    report: dict = {"base_ckpt": str(base_ckpt), "base_step": obj.get("step"), "stages": {}}
+    model.checkpoint_blocks = (device.type == "cuda") if checkpoint_blocks is None else bool(checkpoint_blocks)
+    report: dict = {
+        "base_ckpt": str(base_ckpt),
+        "base_step": obj.get("step"),
+        "checkpoint_blocks": model.checkpoint_blocks,
+        "stages": {},
+    }
     if extend_4k:
         if adapt_4k_bin is not None and adapt_4k_bin.exists() and adapt_4k_steps > 0:
             adapt_m = run_4k_context_adaptation(
@@ -411,6 +451,8 @@ def run_pillar23_pipeline(
     )
     report["stages"]["sft_v11"] = sft_m
     save_checkpoint(model, out_dir / "meiiie_1b_v4_sft_v11.pt", sft_m)
+    if device.type == "cuda":
+        torch.cuda.empty_cache()
 
     # Stage 2: Cadence-9B On-Policy Contrastive SimPO v6
     simpo_rows = load_jsonl(simpo_train)
@@ -443,6 +485,8 @@ def run_pillar23_pipeline(
     simpo_m["onpolicy_mined"] = onpolicy_mined
     report["stages"]["simpo_v6"] = simpo_m
     save_checkpoint(model, out_dir / "meiiie_1b_v4_simpo_v6.pt", simpo_m)
+    if device.type == "cuda":
+        torch.cuda.empty_cache()
 
     # Stage 3: MiniMax CISPO Verifier RLVR (with Capability-Aware STEM/Verifier Failure Mining)
     rlvr_rows = load_jsonl(rlvr_train)
@@ -513,6 +557,7 @@ def main() -> None:
     ap.add_argument("--cispo-max-new", type=int, default=128)
     ap.add_argument("--cispo-lr", type=float, default=1.5e-5)
     ap.add_argument("--rlvr-failure-probe-n", type=int, default=160)
+    ap.add_argument("--checkpoint-blocks", action=argparse.BooleanOptionalAction, default=None)
     args = ap.parse_args()
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     rep = run_pillar23_pipeline(
@@ -544,6 +589,7 @@ def main() -> None:
         cispo_max_new=args.cispo_max_new,
         cispo_lr=args.cispo_lr,
         rlvr_failure_probe_n=args.rlvr_failure_probe_n,
+        checkpoint_blocks=args.checkpoint_blocks,
     )
     print(json.dumps(rep, ensure_ascii=False, indent=2))
 

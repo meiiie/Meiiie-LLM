@@ -49,6 +49,15 @@ HIGH_RISK_ALIGNMENT_CONTAMINATION_RE = re.compile(
     r"canary guid [0-9a-z]{12,})",
     flags=re.IGNORECASE,
 )
+# ReWOO agent-tool leakage, robotic AI self-slop, and ChatGPT canned openers/closings
+SFT_SLOP_AND_TOOL_LEAK_RE = re.compile(
+    r"(?:#E\d+\s*=|:evidence\d+:\s*=|\b(?:Bing|Wiki|Wikipedia|Google|GoogleMaps|LLM)\[|"
+    r"với tư cách là một (?:ai|trợ lý ai|mô hình)|là một (?:mô hình (?:ngôn ngữ|ai)|trợ lý (?:ai|ảo)|trí tuệ nhân tạo)|"
+    r"^\s*(?:chắc chắn(?: rồi)?[,!.]|dưới đây là\b|tất nhiên(?: rồi)?[,!.]|vâng,?\s*chắc chắn)|"
+    r"hy vọng (?:điều này|thông tin này|những thông tin trên) (?:sẽ )?(?:giúp ích|hữu ích)|"
+    r"đừng ngần ngại hỏi)",
+    flags=re.IGNORECASE,
+)
 
 IDENTITY_1B_ROWS: list[list[dict[str, str]]] = [
     [
@@ -159,6 +168,8 @@ def sanitize_and_validate_messages(
             if not content:
                 return None
             if STALE_SIZE_RE.search(content):
+                return None
+            if SFT_SLOP_AND_TOOL_LEAK_RE.search(content):
                 return None
             if rep["ai_slop_hits"]:
                 return None

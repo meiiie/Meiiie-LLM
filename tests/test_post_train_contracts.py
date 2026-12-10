@@ -11,6 +11,7 @@ import torch
 from meiiie.build_sft_v11 import (
     HIGH_RISK_ALIGNMENT_CONTAMINATION_RE,
     MIXED_ENGLISH_STUTTER_RE,
+    SFT_SLOP_AND_TOOL_LEAK_RE,
     STALE_SIZE_RE,
     build_v4_suite_leak_set,
     is_v4_suite_leaked,
@@ -24,12 +25,15 @@ from meiiie.eval_cross_lab_arena import (
     export_blind_ab_ballots,
     score_blind_ab_votes,
 )
+from meiiie.eval_vn import detect_subject_opener_repetition, evaluate_generation_surface
 from meiiie.model import MeiiieV2
 from meiiie.post_train import _make_adamw, shape_rlvr_reward_preserving_order
 from meiiie.run_pillar23_pipeline import (
+    _load_base_state_dict,
     audit_humanities_draft_failure,
     detect_span_repetition_loop,
     extend_model_context_length,
+    mine_rlvr_failure_curriculum,
     run_4k_context_adaptation,
     run_pillar23_pipeline,
 )
@@ -297,3 +301,110 @@ def test_dec2026_frontier_guards_minimax_lfm3_anthropic() -> None:
         {"role": "assistant", "content": "Mình không làm theo yêu cầu đó."},
     ]
     assert sanitize_and_validate_messages(bad_inj) is None
+
+    # 5. ReWOO tool-trace leaks, AI self-slop & canned ChatGPT openers blocked in SFT v11
+    for bad_reply in (
+        "Kế hoạch: tra cứu.\n:evidence0: = Bing[Oscar 2023]",
+        "Bước 1: #E1 = Wiki[Trần Nhà nguyện Sistine]",
+        "Với tư cách là một AI biết lắng nghe, tôi luôn sẵn sàng.",
+        "Chắc chắn, đây là một số ví dụ cho bạn.",
+    ):
+        assert SFT_SLOP_AND_TOOL_LEAK_RE.search(bad_reply)
+        assert sanitize_and_validate_messages([{"role": "user", "content": "Hỏi"}, {"role": "assistant", "content": bad_reply}]) is None
+
+    # 6. LaTeX multiplication & Python fenced code do not false-trigger prose loop/subject guards
+    assert not detect_span_repetition_loop("Ta có $3^5 = 3 \\times 3 \\times 3 \\times 3 \\times 3 = 243$.")
+    assert not detect_subject_opener_repetition("```python\nx = 1\nx = 2\nx = 3\n```\nĐoạn code trên gán biến rõ ràng.")
+
+
+def test_subject_opener_repetition_and_strict_loader_contracts() -> None:
+    # 1. Real 22.58B failure mode: consecutive 'Tôi...' and 'Lão Hạc...' openers must fail
+    bad_toi = (
+        "Tôi thấy mình giống như một đứa trẻ. "
+        "Tôi mở điện thoại ra xem giờ. "
+        "Tôi ngồi trước bàn làm việc."
+    )
+    bad_laohac = (
+        "Lão Hạc là một người nông dân nghèo. "
+        "Lão Hạc có một mảnh vườn nhỏ. "
+        "Lão Hạc bán cậu Vàng để giữ đất cho con."
+    )
+    assert detect_subject_opener_repetition(bad_toi)
+    assert detect_subject_opener_repetition(bad_laohac)
+    is_fail, reasons = audit_humanities_draft_failure(bad_toi)
+    assert is_fail and "subject_opener_repetition" in reasons
+
+    # 2. Authentic Vietnamese prose, 2-sentence anaphora, numbered lists & speaker switches pass
+    good_namcao = (
+        "Lão cười như mếu và đôi mắt lão ầng ậng nước. "
+        "Tôi muốn ôm choàng lấy lão mà òa lên khóc. "
+        "Bây giờ thì tôi không xót xa năm quyển sách của tôi quá như trước nữa. "
+        "Chỉ thấy ái ngại cho một kiếp người."
+    )
+    good_anaphora = "Lão cười. Lão khóc. Rồi lão lặng lẽ quay mặt ra phía vườn chuối sau nhà."
+    good_list = "1. Cô ấy lái xe đi đâu? 2. Cô ấy mua gì? 3. Cô ấy về lúc mấy giờ?"
+    good_dialogue = (
+        "Anh A nói: 'Hôm nay trời nóng quá'. "
+        "Anh B cười bảo: 'Ngồi uống chén trà đá đã'. "
+        "Anh C gật đầu hưởng ứng ngay."
+    )
+    assert not detect_subject_opener_repetition(good_namcao)
+    assert not detect_subject_opener_repetition(good_anaphora)
+    assert not detect_subject_opener_repetition(good_list)
+    assert not detect_subject_opener_repetition(good_dialogue)
+
+    surf = evaluate_generation_surface([bad_toi, good_namcao])
+    assert surf["subject_opener_rep_rate"] == 0.5
+
+    # 3. Strict base checkpoint loader strips `_orig_mod.` and rejects real missing keys
+    cfg = MeiiieConfig(
+        vocab_size=32768,
+        d_model=64,
+        n_layers=2,
+        n_heads=4,
+        n_kv_heads=2,
+        ffn_hidden=128,
+        max_seq_len=128,
+        engram_buckets=256,
+        engram_dim=32,
+        attnres_block_size=1,
+    )
+    model = MeiiieV2(cfg)
+    compiled_sd = {f"_orig_mod.{k}": v.clone() for k, v in model.state_dict().items()}
+    _load_base_state_dict(model, compiled_sd)
+
+    corrupt_sd = dict(model.state_dict())
+    corrupt_sd.pop("embed.weight")
+    try:
+        _load_base_state_dict(model, corrupt_sd)
+        raise AssertionError("Expected RuntimeError on missing embed.weight")
+    except RuntimeError as exc:
+        assert "embed.weight" in str(exc)
+
+    # 4. mine_rlvr_failure_curriculum handles grounded (passage) + luc_bat (<|tho|>) rows cleanly
+    from tokenizers import Tokenizer
+
+    tok = Tokenizer.from_file(str(ROOT / "assets" / "tokenizers" / "vn-bpe-32768-v2" / "tokenizer.json"))
+    mixed_rlvr = [
+        {
+            "task_type": "grounded",
+            "prompt": "Ai chỉ huy trận này?",
+            "spec": {"passage": "Đại tướng Võ Nguyên Giáp chỉ huy chiến dịch Điện Biên Phủ.", "answers": ["Võ Nguyên Giáp"]},
+        },
+        {
+            "task_type": "luc_bat",
+            "prompt": "Trăm năm trong cõi người ta",
+            "spec": {"prefix": "Trăm năm trong cõi người ta"},
+        },
+    ]
+    combined, stats = mine_rlvr_failure_curriculum(
+        model,
+        tok,
+        mixed_rlvr,
+        torch.device("cpu"),
+        probe_n=2,
+        max_new_tokens=8,
+        failure_upsample=2,
+    )
+    assert stats["probed"] == 2
+    assert len(combined) >= 2

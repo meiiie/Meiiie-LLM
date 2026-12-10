@@ -1624,13 +1624,15 @@ def run_muloco_loop(args: argparse.Namespace) -> None:
                 best_sd = compact_sd
                 ema_ce: float | None = None
                 if isinstance(rt.get("ema_state"), dict) and rt["eval_ds"] is not None:
+                    raw_final_ce = evaluate_ce_only(rt["raw_model"], rt["eval_ds"], device, eval_batches=64)
                     raw_backup = {k: v.detach().clone() for k, v in rt["raw_model"].state_dict().items()}
                     load_weights_inplace(rt["raw_model"], rt["ema_state"])
                     if device.type == "cuda":
                         torch.cuda.synchronize(device)
                     ema_ce = evaluate_ce_only(rt["raw_model"], rt["eval_ds"], device, eval_batches=64)
-                    print(f"[muloco-final] raw_eval_ce={eval_ce} vs ema_eval_ce={ema_ce}", flush=True)
-                    if eval_ce is None or ema_ce <= eval_ce:
+                    print(f"[muloco-final] raw_eval_ce(64b)={raw_final_ce} vs ema_eval_ce(64b)={ema_ce}", flush=True)
+                    eval_ce = raw_final_ce
+                    if ema_ce <= raw_final_ce:
                         selected = "ema"
                         best_sd = pack_transport_state_dict(rt["ema_state"])
                     else:

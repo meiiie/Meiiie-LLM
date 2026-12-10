@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import random
 import re
+import unicodedata
 from collections.abc import Callable, Sequence
 from typing import Any
 
@@ -15,6 +16,15 @@ from meiiie.prosody import check_luc_bat
 
 INVISIBLE_CHAR_RE = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\u00ad\ufffd]")
 MARKDOWN_SLOP_RE = re.compile(r"(?:^|\n)\s*(?:#{1,4}\s+|\*\*[^*\n]{2,40}:\*\*)", re.MULTILINE)
+_SENT_SPLIT_PROSE_RE = re.compile(r"(?<!\d)[.!?…]+|\n+")
+_PROSE_WORD_RE = re.compile(r"[^\W_]+", re.UNICODE)
+_LIST_PREFIX_RE = re.compile(r"^\s*(?:[-*•–]|\d+[.)]|[a-zA-Z][.)])\s+")
+_CODE_FENCE_RE = re.compile(r"```.*?```", re.DOTALL)
+_KV_LINE_RE = re.compile(r"^\s*[^.!?\n]{1,40}:\s+\S")
+_VN_SUBJECT_UNIGRAMS = frozenset({
+    "tôi", "mình", "ta", "em", "anh", "chị", "ông", "bà", "lão", "hắn", "y", "nó",
+    "họ", "cô", "chú", "bác", "cậu", "mợ", "nàng", "chàng", "bạn",
+})
 
 VN_AI_SLOP_PATTERNS = (
     re.compile(r"không chỉ\s+(?:là\s+)?[^.!?]{2,60},?\s*mà còn", re.IGNORECASE),
@@ -56,6 +66,48 @@ def distinct_n(text: str, n: int = 2) -> float:
         return 0.0
     grams = [tuple(words[i : i + n]) for i in range(len(words) - n + 1)]
     return len(set(grams)) / len(grams)
+
+
+def detect_subject_opener_repetition(text: str, *, min_consec: int = 3) -> bool:
+    """Detect monotonous sentence-initial subject/pronoun repetition in Vietnamese prose.
+
+    Catches patterns like 'Tôi thấy... Tôi mở... Tôi ngồi...' or 'Lão Hạc là... Lão Hạc có... Lão Hạc bán...'
+    while preserving legitimate 2-sentence rhetorical anaphora, numbered lists, and speaker switches ('Anh A'/'Anh B').
+    """
+    norm = _CODE_FENCE_RE.sub(" ", unicodedata.normalize("NFC", text or ""))
+    openers_1: list[str] = []
+    openers_2: list[tuple[str, str]] = []
+    for raw in _SENT_SPLIT_PROSE_RE.split(norm):
+        s = raw.strip()
+        if not s or _LIST_PREFIX_RE.match(s) or _KV_LINE_RE.match(s):
+            continue
+        words = _PROSE_WORD_RE.findall(s.casefold())
+        if len(words) < 4:
+            continue
+        openers_1.append(words[0])
+        openers_2.append((words[0], words[1]))
+    # 1. >= min_consec consecutive prose sentences opening with the exact same 2-word phrase
+    for i in range(len(openers_2) - min_consec + 1):
+        if all(openers_2[i + k] == openers_2[i] for k in range(1, min_consec)):
+            return True
+    # 2. >= min_consec consecutive prose sentences opening with the same Vietnamese subject pronoun
+    #    (excluding alternating single-letter speaker labels like 'Anh A ... Anh B ...')
+    for i in range(len(openers_1) - min_consec + 1):
+        w = openers_1[i]
+        if w in _VN_SUBJECT_UNIGRAMS and all(openers_1[i + k] == w for k in range(1, min_consec)):
+            seconds = [openers_2[i + k][1] for k in range(min_consec)]
+            if len(set(seconds)) > 1 and all(len(tok) == 1 and tok.isalpha() for tok in seconds):
+                continue
+            return True
+    # 3. Dominant subject-pronoun opener across >= 5 prose sentences (>= 4 hits and >= 60% share)
+    n = len(openers_1)
+    if n >= 5:
+        for w in set(openers_1):
+            if w in _VN_SUBJECT_UNIGRAMS:
+                cnt = openers_1.count(w)
+                if cnt >= 4 and (cnt / n) >= 0.60:
+                    return True
+    return False
 
 
 def paired_bootstrap_ci(
@@ -112,6 +164,7 @@ def evaluate_generation_surface(texts: Sequence[str], poem_texts: Sequence[str] 
     d2 = [distinct_n(t, 2) for t in texts]
     d3 = [distinct_n(t, 3) for t in texts]
     slop = [vietnamese_ai_slop_hits(t) for t in texts]
+    subj_rep = [float(detect_subject_opener_repetition(t)) for t in texts]
     sent_stds = [sentence_length_stats(t)[1] for t in texts]
     utf8_bad = sum("\ufffd" in t for t in texts)
     result = {
@@ -121,6 +174,7 @@ def evaluate_generation_surface(texts: Sequence[str], poem_texts: Sequence[str] 
         "mean_distinct_2": sum(d2) / len(d2),
         "mean_distinct_3": sum(d3) / len(d3),
         "mean_ai_slop_hits": sum(slop) / len(slop),
+        "subject_opener_rep_rate": sum(subj_rep) / len(subj_rep),
         "mean_sentence_len_std": sum(sent_stds) / len(sent_stds),
     }
     if poem_texts:

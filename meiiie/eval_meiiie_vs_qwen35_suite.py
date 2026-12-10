@@ -31,6 +31,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from meiiie.build_satire_and_stem_transcreate_v2 import audit_vietnamese_satire_and_stem
+from meiiie.eval_vn import detect_subject_opener_repetition
 
 
 @dataclass(frozen=True)
@@ -575,16 +576,18 @@ def grade_soul_item(item: SoulItem, response: str) -> dict[str, Any]:
     cleaned = re.sub(r"<nghi>.*?</nghi>", "", response or "", flags=re.DOTALL | re.IGNORECASE).strip()
     audit = audit_vietnamese_satire_and_stem(cleaned, mode="satire")
     has_em_dash = "—" in cleaned
+    has_subj_rep = detect_subject_opener_repetition(cleaned)
     d3 = round(_distinct_3(cleaned), 4)
     sent_std = round(_sentence_len_std(cleaned), 2)
     length_ok = len(cleaned) >= item.min_chars
-    passed = bool(audit.passed and (not has_em_dash) and length_ok and d3 >= 0.72)
+    passed = bool(audit.passed and (not has_em_dash) and (not has_subj_rep) and length_ok and d3 >= 0.72)
     return {
         "item_id": item.item_id,
         "passed": passed,
         "lint_passed": audit.passed,
         "lint_reasons": list(audit.all_reasons),
         "has_em_dash": has_em_dash,
+        "has_subject_opener_rep": has_subj_rep,
         "char_len": len(cleaned),
         "distinct_3": d3,
         "sentence_len_std": sent_std,
@@ -709,6 +712,7 @@ def main() -> None:
     p.add_argument("--tokenizer", default="", help="Tokenizer JSON path required with --meiiie-ckpt")
     p.add_argument("--vllm-model", default="", help="Run live vLLM model evaluation (e.g. Qwen/Qwen3.5-4B)")
     p.add_argument("--dump-prompts", default="", help="Export all 28 benchmark prompts to JSONL")
+    p.add_argument("--save-predictions-jsonl", default="", help="Save raw model predictions JSONL for Blind A/B ballots")
     p.add_argument("--output-json", default="", help="Write full evaluation report JSON")
     p.add_argument("--max-tokens", type=int, default=512)
     p.add_argument("--gpu-util", type=float, default=0.85)
@@ -737,6 +741,15 @@ def main() -> None:
         preds = _run_vllm_inference(args.vllm_model, prompts, args.max_tokens, args.gpu_util)
     else:
         p.error("Provide --predictions-jsonl, --meiiie-ckpt, --vllm-model, or --dump-prompts")
+
+    if args.save_predictions_jsonl:
+        pred_p = pathlib.Path(args.save_predictions_jsonl)
+        pred_p.parent.mkdir(parents=True, exist_ok=True)
+        pred_rows = [
+            {"item_id": row["item_id"], "axis": row["axis"], "prompt": row["prompt"], "response": preds.get(row["item_id"], "")}
+            for row in prompts
+        ]
+        pred_p.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in pred_rows) + "\n", encoding="utf-8")
 
     report = score_predictions(preds)
     report["model"] = args.meiiie_ckpt or args.vllm_model or args.predictions_jsonl
