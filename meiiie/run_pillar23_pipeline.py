@@ -17,6 +17,7 @@ import argparse
 import json
 import math
 import random
+import re
 import time
 from pathlib import Path
 
@@ -151,6 +152,21 @@ def run_4k_context_adaptation(
     }
 
 
+def detect_span_repetition_loop(text: str, *, min_span_words: int = 2, max_span_words: int = 12, min_repeats: int = 3) -> bool:
+    """Detect LFM3/Antidoom-style contiguous span repetition loops even in short generations."""
+    words = re.findall(r"[^\W_]+", (text or "").casefold())
+    n = len(words)
+    if n < min_span_words * min_repeats:
+        return False
+    upper = min(max_span_words, n // min_repeats)
+    for span in range(min_span_words, upper + 1):
+        for i in range(0, n - span * min_repeats + 1):
+            chunk = words[i : i + span]
+            if all(words[i + k * span : i + (k + 1) * span] == chunk for k in range(1, min_repeats)):
+                return True
+    return False
+
+
 def audit_humanities_draft_failure(draft: str) -> tuple[bool, list[str]]:
     """Detect real humanities/literary draft failures (slop, loops, stutter) with 0% foreign teacher."""
     text = (draft or "").strip()
@@ -160,6 +176,8 @@ def audit_humanities_draft_failure(draft: str) -> tuple[bool, list[str]]:
     audit = cadence_byte_and_slop_audit(text)
     if not audit["passed"]:
         reasons.extend(audit["issues"])
+    if detect_span_repetition_loop(text):
+        reasons.append("span_repetition_loop")
     if MIXED_ENGLISH_STUTTER_RE.search(text):
         reasons.append("english_stutter")
     if _ROBOTIC_FILLER_RE.search(text):

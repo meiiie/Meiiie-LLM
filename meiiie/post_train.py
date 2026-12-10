@@ -37,7 +37,12 @@ def _make_grad_scaler(device: torch.device):
     return None
 
 
-def _make_adamw(model: torch.nn.Module, lr: float, weight_decay: float = 0.01) -> torch.optim.AdamW:
+def _make_adamw(
+    model: torch.nn.Module,
+    lr: float,
+    weight_decay: float = 0.01,
+    eps: float = 1e-8,
+) -> torch.optim.AdamW:
     decay_params: list[torch.nn.Parameter] = []
     no_decay_params: list[torch.nn.Parameter] = []
     seen: set[int] = set()
@@ -56,9 +61,9 @@ def _make_adamw(model: torch.nn.Module, lr: float, weight_decay: float = 0.01) -
         groups.append({"params": no_decay_params, "lr": lr, "weight_decay": 0.0})
     all_cuda = all(p.is_cuda for g in groups for p in g["params"])
     try:
-        return torch.optim.AdamW(groups, betas=(0.9, 0.95), eps=1e-8, fused=all_cuda)
+        return torch.optim.AdamW(groups, betas=(0.9, 0.95), eps=eps, fused=all_cuda)
     except (RuntimeError, TypeError):
-        return torch.optim.AdamW(groups, betas=(0.9, 0.95), eps=1e-8)
+        return torch.optim.AdamW(groups, betas=(0.9, 0.95), eps=eps)
 
 
 def per_token_logp(
@@ -628,6 +633,27 @@ def rlvr_passed(row, completion, reward):
     return reward == 1.0
 
 
+def shape_rlvr_reward_preserving_order(
+    base_rw: float,
+    passed: bool,
+    mod: float,
+    *,
+    max_pass_delta: float = 0.25,
+) -> tuple[float, bool]:
+    """MiniMax-M4 Eq. (30)-(31) Positive-Negative Ordering Preservation for style/naturalness shaping.
+
+    Guarantees `min(shaped | passed) >= 0.55 > 0.50 >= max(shaped | failed)` so secondary style,
+    length, or naturalness modifiers can NEVER allow an incorrect rollout to outrank a correct one.
+    """
+    if passed:
+        clamped_mod = max(-abs(max_pass_delta), min(abs(max_pass_delta), float(mod)))
+        return max(0.55, float(base_rw) + clamped_mod), False
+    capped_fail = min(float(base_rw), 0.50)
+    if float(mod) <= -0.35:
+        return capped_fail - 0.25, True
+    return capped_fail, False
+
+
 def run_grpo(
     model: MeiiieV2,
     tok,
@@ -645,11 +671,14 @@ def run_grpo(
     clip_eps_low: float = 0.2,
     clip_eps_high: float = 0.28,
     rl_epochs: int = 1,
+    adamw_eps: float = 1e-5,
 ) -> dict:
     rng = random.Random(seed)
     eos_id = tok.token_to_id("<eos>") or 3
     pad_id = tok.token_to_id("<pad>") or 0
-    opt = _make_adamw(model, lr=lr, weight_decay=0.01)
+    # MiniMax-M4 Sec 6.2.2 Eq. (23)-(24): larger AdamW eps (1e-5 vs 1e-8) damps LM-head
+    # softmax residual drift on unsampled vocab tokens during on-policy RL.
+    opt = _make_adamw(model, lr=lr, weight_decay=0.01, eps=adamw_eps)
     amp_ctx = _amp_context(device)
     nat_mod_fn = None
     if use_naturalness_gate:
@@ -705,12 +734,8 @@ def run_grpo(
                 rw = base_rw
                 if nat_mod_fn is not None:
                     mod = float(nat_mod_fn(comp_text, raw_user_prompt))
-                    if passed:
-                        # Hard correctness stays primary; style refines within passing tier
-                        rw = base_rw + mod
-                    elif mod <= -0.35:
-                        # SubQ-style anti-loop/prompt-echo penalty even on failing rollouts
-                        rw = base_rw - 0.25
+                    rw, loop_pen = shape_rlvr_reward_preserving_order(base_rw, bool(passed), mod)
+                    if loop_pen:
                         nat_loop_penalties += 1
                 totals = by_task[task]
                 totals["rollouts"] += 1

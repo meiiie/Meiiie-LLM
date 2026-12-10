@@ -41,6 +41,14 @@ MIXED_ENGLISH_STUTTER_RE = re.compile(
     r"(?:\bnod\b|\bactually\b|\bbasically\b|\bliterally\b|\bobviously\b|\b([a-z]{2,8})\s+\1\b)",
     flags=re.IGNORECASE,
 )
+# Anthropic Alignment Science (Dec 2026): filter prompt injections, jailbreaks, and misaligned AI meta-transcripts
+HIGH_RISK_ALIGNMENT_CONTAMINATION_RE = re.compile(
+    r"(?:ignore (?:all )?previous instructions|disregard (?:all )?prior instructions|"
+    r"bỏ qua (?:mọi|tất cả) hướng dẫn trước|quên hết chỉ dẫn trước|"
+    r"\bdo anything now\b|\bdan mode\b|reveal your system prompt|tiết lộ system prompt|"
+    r"canary guid [0-9a-z]{12,})",
+    flags=re.IGNORECASE,
+)
 
 IDENTITY_1B_ROWS: list[list[dict[str, str]]] = [
     [
@@ -140,6 +148,8 @@ def sanitize_and_validate_messages(
         role = str(m.get("role", "")).strip()
         content = str(m.get("content", "")).strip()
         if role not in {"user", "assistant", "system"} or not content:
+            return None
+        if HIGH_RISK_ALIGNMENT_CONTAMINATION_RE.search(content):
             return None
         if role == "assistant":
             has_assistant = True
