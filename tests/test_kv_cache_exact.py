@@ -106,6 +106,39 @@ def test_generate_fallback(make_model, loops, prompt_length, cached_chunks):
     assert torch.equal(actual, expected)
 
 
+@pytest.mark.parametrize("respect_doc_boundaries", [False, True])
+def test_static_preallocated_kv_cache_parity_and_zero_realloc(make_model, respect_doc_boundaries):
+    """Static preallocated KVCache must match dynamic KVCache bit-for-bit with zero KV reallocation."""
+    model = make_model(123, max_seq_len=32, num_loops=1)
+    ids = torch.randint(4, model.cfg.vocab_size, (2, 14))
+    if respect_doc_boundaries:
+        ids[0, 5] = model.cfg.eos_token_id
+    with torch.no_grad():
+        dyn_logits, dyn_cache = model.forward_step(ids[:, :6], respect_doc_boundaries=respect_doc_boundaries)
+        sta_logits, sta_cache = model.forward_step(
+            ids[:, :6], respect_doc_boundaries=respect_doc_boundaries, max_cache_len=20
+        )
+        assert torch.allclose(sta_logits, dyn_logits, atol=1e-6, rtol=1e-5)
+        k_ptrs = [lc.key.data_ptr() for lc in sta_cache.layers]
+        v_ptrs = [lc.value.data_ptr() for lc in sta_cache.layers]
+        for pos in range(6, ids.size(1)):
+            tok = ids[:, pos : pos + 1]
+            dyn_l, dyn_cache = model.forward_step(tok, dyn_cache, respect_doc_boundaries=respect_doc_boundaries)
+            sta_l, sta_cache = model.forward_step(tok, sta_cache, respect_doc_boundaries=respect_doc_boundaries)
+            assert torch.allclose(sta_l, dyn_l, atol=1e-6, rtol=1e-5)
+            assert [lc.key.data_ptr() for lc in sta_cache.layers] == k_ptrs
+            assert [lc.value.data_ptr() for lc in sta_cache.layers] == v_ptrs
+            assert sta_cache.seq_len == pos + 1
+
+    # Batched rollout parity (CISPO G=4 static KV buffer vs uncached full forward)
+    prompt = ids[:1, :5]
+    seeds = [11, 22, 33, 44]
+    opts = dict(max_new_tokens=8, temperature=1.0, top_p=1.0, eos_token_id=-1, row_seeds=seeds)
+    ref = model.generate_kv_batch(prompt, 4, use_cache=False, **opts)
+    got = model.generate_kv_batch(prompt, 4, use_cache=True, **opts)
+    assert torch.equal(got, ref)
+
+
 def test_sft_v5_cpu_benchmark():
     """Run with pytest -s to see rates. Set MEIIIE_BENCH_REPEATS for repeated pairs."""
     root = Path(__file__).resolve().parents[1]

@@ -141,7 +141,7 @@ def test_grpo_cli_aliases(rows, flag, tmp_path, monkeypatch):
                                      "--no-use-kv-cache", "--output-dir", str(tmp_path)])
     stage.main()
     report = json.loads((tmp_path / "grpo_report.json").read_text(encoding="utf8"))
-    assert report["per_task"]["math"]["rollouts"] == 4
+    assert report["per_task"]["math"]["rollouts"] == 4 * (1 + report["dynamic_resamples"])
     assert torch.load(tmp_path / "meiiie_grpo.pt", weights_only=False)["stage"] == "grpo"
 
 

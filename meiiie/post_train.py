@@ -882,6 +882,8 @@ def main() -> None:
     parser.add_argument("--clip-eps-low", type=float, default=0.2, help="Lower importance-sampling clip bound for CISPO/GRPO.")
     parser.add_argument("--clip-eps-high", type=float, default=0.28, help="Upper importance-sampling clip bound for CISPO/GRPO.")
     parser.add_argument("--rl-epochs", type=int, default=1, help="Policy gradient epochs per rollout group.")
+    parser.add_argument("--dynamic-sampling", action=argparse.BooleanOptionalAction, default=True, help="Resample zero-variance RLVR groups (DAPO/MiniMax Dynamic Sampling).")
+    parser.add_argument("--max-resample", type=int, default=4, help="Max dynamic resampling attempts per RLVR step.")
     parser.add_argument("--use-naturalness-gate", action="store_true", help="Apply NIGHT-1 VN naturalness & anti-loop reward shaping strictly secondary to hard correctness.")
     parser.add_argument("--checkpoint-blocks", action="store_true", help="Enable activation checkpointing on transformer blocks (for 1B+ GRPO/SFT VRAM safety).")
     parser.add_argument("--compile", action="store_true", help="Compile training forward with dynamic sequence lengths.")
@@ -956,6 +958,8 @@ def main() -> None:
             clip_eps_low=args.clip_eps_low,
             clip_eps_high=args.clip_eps_high,
             rl_epochs=args.rl_epochs,
+            dynamic_sampling=args.dynamic_sampling,
+            max_resample=args.max_resample,
         )
 
     out_dir = Path(args.output_dir)

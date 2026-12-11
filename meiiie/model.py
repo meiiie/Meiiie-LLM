@@ -90,6 +90,7 @@ class KVCache:
     prev_embed: torch.Tensor | None
     prev_ids: torch.Tensor
     doc_ids: torch.Tensor | None
+    seq_len: int | None = None
 
 
 class RMSNorm(nn.Module):
@@ -739,19 +740,31 @@ class MeiiieV2(nn.Module):
         respect_doc_boundaries: bool = True,
         last_token_only: bool = False,
         return_last_hidden: bool = False,
+        max_cache_len: int | None = None,
     ) -> tuple[torch.Tensor, KVCache] | tuple[torch.Tensor, KVCache, torch.Tensor]:
         """Prefill or append new IDs and return their logits and the extended cache.
 
         Keep each cache with its original batch, weights and document-boundary mode.
         Positions start at zero and remain absolute throughout the cache's lifetime.
+        When `max_cache_len` is provided on prefill, KV tensors are preallocated once
+        and updated in-place during decode (zero O(T^2) torch.cat reallocations).
         """
         length = input_ids.size(1)
-        start = past_kv.layers[0].key.size(2) if past_kv is not None else 0
+        static_mode = (past_kv is not None and past_kv.seq_len is not None) or (
+            past_kv is None and max_cache_len is not None
+        )
+        if past_kv is None:
+            start = 0
+        elif past_kv.seq_len is not None:
+            start = past_kv.seq_len
+        else:
+            start = past_kv.layers[0].key.size(2)
         end = start + length
         if self.cfg.num_loops != 1 or length == 0 or end > self.cfg.max_seq_len:
             raise ValueError("forward_step requires one loop and a nonempty chunk within max_seq_len")
         if past_kv is not None and respect_doc_boundaries != (past_kv.doc_ids is not None):
             raise ValueError("Cannot change document-boundary mode within a cache")
+        target_cap = min(self.cfg.max_seq_len, max(end, int(max_cache_len))) if (past_kv is None and max_cache_len is not None) else None
 
         prev_ids = input_ids.new_zeros((input_ids.size(0), 2)) if past_kv is None else past_kv.prev_ids
         ids = torch.cat((prev_ids, input_ids), dim=1)
@@ -795,12 +808,35 @@ class MeiiieV2(nn.Module):
             if layer.use_canon:
                 x, canon_attn = layer.canon_attn.forward_step(x, past.canon_attn if past else None, docs)
             q, k, v, v0 = layer.attn._project(x, cos, sin, v0)
-            if past is not None:
-                k = torch.cat((past.key, k), dim=2)
-                v = torch.cat((past.value, v), dim=2)
+            if static_mode:
+                if past is None:
+                    k_buf = k.new_empty((k.size(0), k.size(1), target_cap, k.size(3)))
+                    v_buf = v.new_empty((v.size(0), v.size(1), target_cap, v.size(3)))
+                    k_buf[:, :, :end, :] = k
+                    v_buf[:, :, :end, :] = v
+                elif end <= past.key.size(2):
+                    k_buf, v_buf = past.key, past.value
+                    k_buf[:, :, start:end, :] = k
+                    v_buf[:, :, start:end, :] = v
+                else:
+                    new_cap = min(self.cfg.max_seq_len, max(end, past.key.size(2) * 2))
+                    k_buf = k.new_empty((k.size(0), k.size(1), new_cap, k.size(3)))
+                    v_buf = v.new_empty((v.size(0), v.size(1), new_cap, v.size(3)))
+                    k_buf[:, :, :start, :] = past.key[:, :, :start, :]
+                    v_buf[:, :, :start, :] = past.value[:, :, :start, :]
+                    k_buf[:, :, start:end, :] = k
+                    v_buf[:, :, start:end, :] = v
+                k_attn = k_buf[:, :, :end, :]
+                v_attn = v_buf[:, :, :end, :]
+            else:
+                if past is not None:
+                    k = torch.cat((past.key, k), dim=2)
+                    v = torch.cat((past.value, v), dim=2)
+                k_buf, v_buf = k, v
+                k_attn, v_attn = k, v
             # A single appended query can see all cached keys. SDPA's built-in
             # causal triangle starts at zero and is only suitable for prefill.
-            delta = layer.attn._attend(q, k, v, attn_mask, is_causal=start == 0 and attn_mask is None)
+            delta = layer.attn._attend(q, k_attn, v_attn, attn_mask, is_causal=start == 0 and attn_mask is None)
             if layer.use_attnres:
                 partial = delta if partial is None else partial + delta
                 h = layer.mlp_res(blocks, partial)
@@ -817,7 +853,7 @@ class MeiiieV2(nn.Module):
                     partial = None
             else:
                 h = h + delta
-            layers.append(LayerCache(k, v, canon_attn, canon_mlp))
+            layers.append(LayerCache(k_buf, v_buf, canon_attn, canon_mlp))
 
         if self.final_res is not None:
             h = self.final_res(blocks, partial)
@@ -826,7 +862,7 @@ class MeiiieV2(nn.Module):
         cap = self.cfg.logit_softcap
         if cap and cap > 0:
             logits = cap * torch.tanh(logits / cap)
-        cache = KVCache(layers, prev_embed, ids[:, -2:].clone(), docs)
+        cache = KVCache(layers, prev_embed, ids[:, -2:].clone(), docs, seq_len=end if static_mode else None)
         if return_last_hidden:
             return logits, cache, h[:, -1]
         return logits, cache
@@ -889,6 +925,7 @@ class MeiiieV2(nn.Module):
             draws = torch.stack([torch.rand(max_new_tokens, generator=torch.Generator().manual_seed(seed))
                                  for seed in row_seeds]).to(seq.device)
         prompt_len = input_ids.size(1)
+        cache_cap = min(self.cfg.max_seq_len, prompt_len + max_new_tokens)
         finished = torch.zeros((seq.size(0), 1), dtype=torch.bool, device=seq.device)
         past_kv = None
         for step in range(max_new_tokens):
@@ -897,15 +934,43 @@ class MeiiieV2(nn.Module):
                 if step == 0 and _prefill is not None:
                     logits, past_kv = _prefill
                 else:
-                    logits, past_kv = self.forward_step(chunk, past_kv, respect_doc_boundaries=False, last_token_only=True)
+                    step_cap = cache_cap if (past_kv is None and num_return_sequences == 1) else None
+                    logits, past_kv = self.forward_step(
+                        chunk, past_kv, respect_doc_boundaries=False, last_token_only=True, max_cache_len=step_cap
+                    )
                 if step == 0 and num_return_sequences > 1:
                     def expand_rows(t):
                         return None if t is None else t.expand(num_return_sequences, *t.shape[1:])
+                    cur_len = past_kv.seq_len if past_kv.seq_len is not None else past_kv.layers[0].key.size(2)
+                    use_static_batch = _prefill is None and max_new_tokens > 1 and cur_len < cache_cap
+                    new_layers = []
                     for layer in past_kv.layers:
-                        layer.key, layer.value = expand_rows(layer.key), expand_rows(layer.value)
-                        layer.canon_attn, layer.canon_mlp = expand_rows(layer.canon_attn), expand_rows(layer.canon_mlp)
-                    past_kv.prev_embed = expand_rows(past_kv.prev_embed)
-                    past_kv.prev_ids = expand_rows(past_kv.prev_ids)
+                        if use_static_batch:
+                            k_src = layer.key[:, :, :cur_len, :]
+                            v_src = layer.value[:, :, :cur_len, :]
+                            k_buf = k_src.new_empty((num_return_sequences, k_src.size(1), cache_cap, k_src.size(3)))
+                            v_buf = v_src.new_empty((num_return_sequences, v_src.size(1), cache_cap, v_src.size(3)))
+                            k_buf[:, :, :cur_len, :] = k_src
+                            v_buf[:, :, :cur_len, :] = v_src
+                            new_layers.append(
+                                LayerCache(k_buf, v_buf, expand_rows(layer.canon_attn), expand_rows(layer.canon_mlp))
+                            )
+                        else:
+                            new_layers.append(
+                                LayerCache(
+                                    expand_rows(layer.key),
+                                    expand_rows(layer.value),
+                                    expand_rows(layer.canon_attn),
+                                    expand_rows(layer.canon_mlp),
+                                )
+                            )
+                    past_kv = KVCache(
+                        new_layers,
+                        expand_rows(past_kv.prev_embed),
+                        expand_rows(past_kv.prev_ids),
+                        expand_rows(past_kv.doc_ids),
+                        seq_len=cur_len if use_static_batch else past_kv.seq_len,
+                    )
                     logits = expand_rows(logits)
             else:
                 past_kv = None
