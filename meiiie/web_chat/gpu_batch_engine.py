@@ -30,7 +30,9 @@ from meiiie.prosody import check_luc_bat
 from meiiie.web_chat.engine import (
     WRITING_MODES,
     _SELF_GREETING_VOCATIVE_RE,
+    _compute_non_word_token_ids,
     _compute_self_name_starter_ids,
+    _detect_degeneration_loop,
 )
 from meiiie.web_chat.safety_guard import (
     check_sensitive_messages,
@@ -40,7 +42,7 @@ from meiiie.web_chat.safety_guard import (
 )
 
 BATCH_BUCKETS = (1, 2, 4, 8, 16, 24, 32)
-KV_WINDOW_BUCKETS = (128, 256, 512, 1024, 2048)
+KV_WINDOW_BUCKETS = (128, 256, 512, 1024, 2048, 4096)
 
 
 def _apply_rope_batched(x: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor) -> torch.Tensor:
@@ -138,6 +140,7 @@ class BatchedMeiiieGPUEngine:
             self.eos_id = 0
         self.stop_ids = get_stop_token_ids(self.tok)
         self._self_name_starter_ids = _compute_self_name_starter_ids(self.tok)
+        self._non_word_ids = _compute_non_word_token_ids(self.tok)
 
         ckpt = torch.load(str(self.checkpoint_path), map_location="cpu", weights_only=False)
         cfg_dict = ckpt.get("config") or ckpt.get("model_config")
@@ -479,6 +482,7 @@ class BatchedMeiiieGPUEngine:
         prev_assistant_ids: Sequence[int] = (),
         banned_next_ids: Sequence[int] = (),
         stop_ids: Sequence[int] = (),
+        non_word_ids: frozenset[int] = frozenset(),
         eos_taper_steps: int = 0,
         eos_taper_penalty: float = 0.0,
     ) -> int:
@@ -487,18 +491,41 @@ class BatchedMeiiieGPUEngine:
             for tid in banned_next_ids:
                 if 0 <= int(tid) < scores.numel():
                     scores[int(tid)] = float("-inf")
-        if eos_taper_steps > 0 and eos_taper_penalty > 0.0 and stop_ids:
-            step = len(generated_ids)
-            if step < eos_taper_steps:
-                frac = 1.0 - (step / float(eos_taper_steps))
-                for sid in stop_ids:
-                    if 0 <= int(sid) < scores.numel():
-                        scores[int(sid)] -= eos_taper_penalty * frac
+        # Mathematically block consecutive punctuation/quote spam (e.g. '''''' or .....)
+        if non_word_ids and len(generated_ids) >= 2 and generated_ids[-1] == generated_ids[-2]:
+            last_tid = int(generated_ids[-1])
+            if last_tid in non_word_ids and 0 <= last_tid < scores.numel():
+                scores[last_tid] = float("-inf")
         if repetition_penalty != 1.0 and generated_ids:
             recent = generated_ids[-160:]
             seen = torch.tensor(sorted(set(recent)), dtype=torch.long)
             vals = scores[seen]
             scores[seen] = torch.where(vals > 0, vals / repetition_penalty, vals * repetition_penalty)
+            # Linear frequency penalty over last 48 tokens (heavy for pure punctuation/quotes)
+            tail48 = generated_ids[-48:]
+            counts: dict[int, int] = {}
+            for tid in tail48:
+                counts[int(tid)] = counts.get(int(tid), 0) + 1
+            for tid, cnt in counts.items():
+                if cnt >= 2 and 0 <= tid < scores.numel():
+                    alpha = 1.25 if tid in non_word_ids else 0.14
+                    scores[tid] -= alpha * (cnt - 1)
+        # Smart Content-Gated Early-EOS Taper: ONLY discourage premature EOS when a genuine word token
+        # competes to continue the thought AND the model is not >82% certain the reply is already finished.
+        if eos_taper_steps > 0 and eos_taper_penalty > 0.0 and stop_ids:
+            step = len(generated_ids)
+            if step < eos_taper_steps:
+                valid_stops = [int(sid) for sid in stop_ids if 0 <= int(sid) < scores.numel()]
+                if valid_stops:
+                    top_v, top_i = torch.topk(scores, k=min(12, int(scores.numel())))
+                    top_p_raw = F.softmax(top_v, dim=-1)
+                    stop_set = set(valid_stops)
+                    p_eos = sum(float(top_p_raw[j]) for j in range(len(top_i)) if int(top_i[j]) in stop_set)
+                    best_non_stop = next((int(idx) for idx in top_i.tolist() if idx not in stop_set), -1)
+                    if best_non_stop >= 0 and (best_non_stop not in non_word_ids) and p_eos < 0.82:
+                        frac = 1.0 - (step / float(eos_taper_steps))
+                        for sid in valid_stops:
+                            scores[sid] -= eos_taper_penalty * frac
         if prev_assistant_ids:
             pos = len(generated_ids)
             if pos == 0 and len(prev_assistant_ids) >= 4:
@@ -691,6 +718,7 @@ class BatchedMeiiieGPUEngine:
             prev_assistant_ids=slot.prev_assistant_ids,
             banned_next_ids=banned_ids,
             stop_ids=self.stop_ids,
+            non_word_ids=self._non_word_ids,
             eos_taper_steps=slot.eos_taper_steps,
             eos_taper_penalty=slot.eos_taper_penalty,
         )
@@ -704,6 +732,18 @@ class BatchedMeiiieGPUEngine:
         slot.step += 1
 
         decoded = self.tok.decode(slot.generated_ids).rstrip("\ufffd")
+        degen, cleaned_decoded = _detect_degeneration_loop(decoded, slot.generated_ids)
+        if degen:
+            slot.generated_ids.pop()
+            slot.pending_text = ""
+            slot.stop_reason = "stop"
+            slot.done = True
+            if len(cleaned_decoded) > len(slot.emitted_text) and cleaned_decoded.startswith(slot.emitted_text):
+                tail = cleaned_decoded[len(slot.emitted_text) :]
+                if tail:
+                    slot.emitted_text += tail
+                    slot.emit({"type": "delta", "text": tail})
+            return
         if slot.guard_on:
             blocked_out, out_cat, out_refusal = check_sensitive_text(decoded)
             if blocked_out and out_refusal:

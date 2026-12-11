@@ -481,4 +481,68 @@ def test_pure_white_ui_consent_logging_and_zero_queue(tmp_path: Path) -> None:
     assert rows[0]["messages"][-1]["content"] == "Xin chào có đồng ý"
 
 
+def test_content_gated_eos_taper_blocks_punctuation_spam() -> None:
+    import torch
+    from meiiie.web_chat.engine import MeiiieChatEngine, _detect_degeneration_loop
+    from meiiie.web_chat.gpu_batch_engine import BatchedMeiiieGPUEngine
+
+    # Setup: EOS=3 has logit 12.0, apostrophe=99 (non-word) has logit 10.8, real word=500 has logit 6.0.
+    # Naive EOS taper (-2.0) would suppress EOS to 10.0 < 10.8 and trigger ''''' spam!
+    # Content-gated EOS taper MUST NOT suppress EOS when top non-stop token is punctuation!
+    logits = torch.full((1024,), -5.0)
+    logits[3] = 12.0
+    logits[99] = 10.8
+    logits[500] = 6.0
+    non_words = frozenset({99})
+
+    for sampler in ("gpu", "cpu"):
+        if sampler == "gpu":
+            picked = BatchedMeiiieGPUEngine._sample_row_cpu(
+                logits,
+                generated_ids=[10, 11, 12],
+                temperature=0.0,
+                top_p=0.94,
+                min_p=0.06,
+                repetition_penalty=1.12,
+                stop_ids=(3,),
+                non_word_ids=non_words,
+                eos_taper_steps=84,
+                eos_taper_penalty=2.5,
+            )
+        else:
+            picked = MeiiieChatEngine._sample_next_token(
+                logits.view(1, 1, -1),
+                generated_ids=[10, 11, 12],
+                temperature=0.0,
+                top_p=0.94,
+                min_p=0.06,
+                repetition_penalty=1.12,
+                stop_ids=(3,),
+                non_word_ids=non_words,
+                eos_taper_steps=84,
+                eos_taper_penalty=2.5,
+            )
+        assert picked == 3, f"{sampler} forced punctuation over EOS: picked={picked}"
+
+    # Consecutive non-word repeat ban: after two apostrophes [99, 99], 99 MUST be banned (-inf)
+    logits_spam = torch.full((1024,), -5.0)
+    logits_spam[99] = 20.0
+    logits_spam[500] = 5.0
+    picked_after = BatchedMeiiieGPUEngine._sample_row_cpu(
+        logits_spam,
+        generated_ids=[10, 99, 99],
+        temperature=0.0,
+        top_p=0.94,
+        repetition_penalty=1.12,
+        non_word_ids=non_words,
+    )
+    assert picked_after == 500
+
+    # Circuit-breaker catches and cleans trailing '''' spam
+    degen, cleaned = _detect_degeneration_loop("Quả trứng có trước bạn.''''''", [1, 2, 99, 99, 99, 99])
+    assert degen is True
+    assert cleaned == "Quả trứng có trước bạn."
+
+
+
 

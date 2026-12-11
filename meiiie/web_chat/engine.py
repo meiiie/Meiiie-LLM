@@ -62,6 +62,38 @@ def _compute_self_name_starter_ids(tok: Tokenizer) -> tuple[int, ...]:
     return tuple(sorted(banned))
 
 
+def _compute_non_word_token_ids(tok: Tokenizer) -> frozenset[int]:
+    """Return vocab IDs whose decoded text contains zero letters/digits (pure punctuation, quotes, whitespace)."""
+    non_words: set[int] = set()
+    vocab_size = int(tok.get_vocab_size())
+    for tid in range(vocab_size):
+        piece = tok.decode([tid], skip_special_tokens=True)
+        if not any(ch.isalnum() for ch in piece):
+            non_words.add(tid)
+    return frozenset(non_words)
+
+
+_PUNCT_SPAM_TAIL_RE = re.compile(r"(['\"`.,;:!?~^*_=\-/\\|])\1{3,}\s*$")
+
+
+def _detect_degeneration_loop(text: str, generated_ids: Sequence[int]) -> tuple[bool, str]:
+    """Deterministic circuit-breaker for punctuation spam (e.g. '''''') or stuck token/phrase loops."""
+    if _PUNCT_SPAM_TAIL_RE.search(text):
+        cleaned = _PUNCT_SPAM_TAIL_RE.sub("", text).rstrip()
+        return True, cleaned
+    n = len(generated_ids)
+    if n >= 5 and len(set(generated_ids[-5:])) == 1:
+        return True, text.rstrip()
+    for span in (2, 3, 4, 6):
+        if n >= span * 3:
+            a = generated_ids[-span * 3 : -span * 2]
+            b = generated_ids[-span * 2 : -span]
+            c = generated_ids[-span:]
+            if list(a) == list(b) == list(c):
+                return True, text.rstrip()
+    return False, text
+
+
 @dataclass(frozen=True)
 class ModelSpec:
     id: str
@@ -112,10 +144,10 @@ WRITING_MODES: dict[str, WritingModeSpec] = {
         temperature=0.66,
         top_p=0.94,
         min_p=0.06,
-        repetition_penalty=1.11,
+        repetition_penalty=1.12,
         max_new_tokens=1536,
-        eos_taper_steps=96,
-        eos_taper_penalty=2.6,
+        eos_taper_steps=84,
+        eos_taper_penalty=2.0,
     ),
     "poem": WritingModeSpec(
         id="poem",
@@ -138,10 +170,10 @@ WRITING_MODES: dict[str, WritingModeSpec] = {
         temperature=0.70,
         top_p=0.94,
         min_p=0.06,
-        repetition_penalty=1.11,
+        repetition_penalty=1.12,
         max_new_tokens=1792,
-        eos_taper_steps=128,
-        eos_taper_penalty=2.9,
+        eos_taper_steps=120,
+        eos_taper_penalty=2.4,
     ),
     "continue": WritingModeSpec(
         id="continue",
@@ -151,10 +183,10 @@ WRITING_MODES: dict[str, WritingModeSpec] = {
         temperature=0.72,
         top_p=0.94,
         min_p=0.06,
-        repetition_penalty=1.11,
+        repetition_penalty=1.12,
         max_new_tokens=1792,
-        eos_taper_steps=128,
-        eos_taper_penalty=2.9,
+        eos_taper_steps=120,
+        eos_taper_penalty=2.4,
         raw_domain_tag="<|tanvan|>",
     ),
 }
@@ -560,6 +592,7 @@ class MeiiieChatEngine:
         self.eos_id = int(self.tok.token_to_id("<eos>") or 3)
         self.stop_ids = set(get_stop_token_ids(self.tok))
         self._self_name_starter_ids = _compute_self_name_starter_ids(self.tok)
+        self._non_word_ids = _compute_non_word_token_ids(self.tok)
         self.models_list: list[ModelSpec] = list(models) if models is not None else discover_models()
         self.models_by_id: dict[str, ModelSpec] = {m.id: m for m in self.models_list}
         self.max_loaded_models = max(1, max_loaded_models)
@@ -656,6 +689,7 @@ class MeiiieChatEngine:
         eos_taper_steps: int = 0,
         eos_taper_penalty: float = 0.0,
         stop_ids: Sequence[int] = (),
+        non_word_ids: frozenset[int] = frozenset(),
         prev_assistant_ids: Sequence[int] = (),
         banned_next_ids: Sequence[int] = (),
     ) -> int:
@@ -664,20 +698,43 @@ class MeiiieChatEngine:
             for tid in banned_next_ids:
                 if 0 <= int(tid) < scores.numel():
                     scores[int(tid)] = float("-inf")
-        if eos_taper_steps > 0 and eos_taper_penalty > 0.0 and stop_ids:
-            step = len(generated_ids)
-            if step < eos_taper_steps:
-                rem = 1.0 - (step / float(eos_taper_steps))
-                pen = eos_taper_penalty * rem
-                for tid in stop_ids:
-                    if 0 <= int(tid) < scores.numel():
-                        scores[int(tid)] -= pen
+        # Prevent consecutive punctuation/symbol spam (e.g. '''''' or .....) mathematically
+        if non_word_ids and len(generated_ids) >= 2 and generated_ids[-1] == generated_ids[-2]:
+            last_tid = int(generated_ids[-1])
+            if last_tid in non_word_ids and 0 <= last_tid < scores.numel():
+                scores[last_tid] = float("-inf")
         if repetition_penalty != 1.0 and generated_ids:
             # Sliding window (160 tokens) prevents looping without starving long rich essays
             recent_ids = generated_ids[-160:]
             seen = torch.tensor(sorted(set(recent_ids)), dtype=torch.long, device=scores.device)
             vals = scores[seen]
             scores[seen] = torch.where(vals > 0, vals / repetition_penalty, vals * repetition_penalty)
+            # Linear frequency penalty over last 48 tokens (heavier for pure punctuation/quotes)
+            tail48 = generated_ids[-48:]
+            counts: dict[int, int] = {}
+            for tid in tail48:
+                counts[int(tid)] = counts.get(int(tid), 0) + 1
+            for tid, cnt in counts.items():
+                if cnt >= 2 and 0 <= tid < scores.numel():
+                    alpha = 1.25 if tid in non_word_ids else 0.14
+                    scores[tid] -= alpha * (cnt - 1)
+        # Smart Content-Gated Early-EOS Taper: ONLY discourage premature EOS when a genuine word token
+        # competes to continue the thought AND the model is not >82% certain the reply is already finished.
+        if eos_taper_steps > 0 and eos_taper_penalty > 0.0 and stop_ids:
+            step = len(generated_ids)
+            if step < eos_taper_steps:
+                valid_stops = [int(sid) for sid in stop_ids if 0 <= int(sid) < scores.numel()]
+                if valid_stops:
+                    top_v, top_i = torch.topk(scores, k=min(12, int(scores.numel())))
+                    top_p_raw = F.softmax(top_v, dim=-1)
+                    stop_set = set(valid_stops)
+                    p_eos = sum(float(top_p_raw[j]) for j in range(len(top_i)) if int(top_i[j]) in stop_set)
+                    best_non_stop = next((int(idx) for idx in top_i.tolist() if idx not in stop_set), -1)
+                    if best_non_stop >= 0 and (best_non_stop not in non_word_ids) and p_eos < 0.82:
+                        rem = 1.0 - (step / float(eos_taper_steps))
+                        pen = eos_taper_penalty * rem
+                        for sid in valid_stops:
+                            scores[sid] -= pen
         # Anti-echo-lock guard: if current reply matches the exact start of the previous
         # assistant turn (for >= 2 tokens), strongly penalize continuing the verbatim copy.
         if prev_assistant_ids:
@@ -908,6 +965,7 @@ class MeiiieChatEngine:
                     eos_taper_steps=mode.eos_taper_steps,
                     eos_taper_penalty=mode.eos_taper_penalty,
                     stop_ids=tuple(self.stop_ids),
+                    non_word_ids=self._non_word_ids,
                     prev_assistant_ids=prev_assistant_ids,
                     banned_next_ids=banned_ids,
                 )
@@ -921,10 +979,15 @@ class MeiiieChatEngine:
                 if seq is not None:
                     seq = torch.cat([seq, next_buf], dim=1)
 
-                # UTF-8 safe incremental emit: 0-char delay on normal Vietnamese (instant TTFT!),
-                # holding back 28 chars ONLY while a potential sensitive keyword stem is in the tail.
+                # UTF-8 safe incremental emit + hard degeneration loop breaker
                 decoded = self.tok.decode(generated_ids)
                 safe_decoded = decoded.rstrip("\ufffd")
+                degen, cleaned_decoded = _detect_degeneration_loop(safe_decoded, generated_ids)
+                if degen:
+                    generated_ids.pop()
+                    stop_reason = "stop"
+                    safe_decoded = cleaned_decoded
+                    break
                 if guard_on:
                     blocked_out, out_cat, out_refusal = check_sensitive_text(safe_decoded)
                     if blocked_out and out_refusal:
