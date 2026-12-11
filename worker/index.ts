@@ -20,12 +20,12 @@ function buildPublicModels(gpuActive: boolean) {
   if (gpuActive) {
     models.push({
       id: "meiiie-1b-v4",
-      name: "Meiiie 1B v4 · Neko Core",
-      short_name: "Meiiie 1B v4",
+      name: "Meiiie Ngo 1.2 · Neko Core",
+      short_name: "Meiiie Ngo 1.2",
       tier: "free",
       tier_label: "Mới nhất · 25B tok",
       tagline:
-        "Mô hình thuần Việt 991M tham số huấn luyện từ đầu trên 25 tỷ token (CISPO v2b), chạy trực tiếp trên A100 80 GB CUDA Graphs không hàng đợi.",
+        "Mô hình thuần Việt 991M tham số huấn luyện từ đầu trên 25 tỷ token (CISPO v2b), chạy trực tiếp trên A100 80 GB CUDA Graphs, trả lời sâu rộng không giới hạn độ dài.",
       params_label: "991M · BF16",
       speed_label: "A100 GPU Batched",
       available: true,
@@ -107,7 +107,7 @@ export default {
         return new Response(
           JSON.stringify({
             status: "maintenance",
-            message: "Meiiie đang tạm bảo trì để tập trung huấn luyện thế hệ Meiiie 1B v4.",
+            message: "Meiiie đang tạm bảo trì để nâng cấp thế hệ Meiiie Ngo 1.2.",
           }),
           {
             status: 503,

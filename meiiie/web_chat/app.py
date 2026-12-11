@@ -380,7 +380,7 @@ def create_app(
                 conv_after = chat_store.get_conversation(conv_id, include_messages=False)
 
         mode_spec = WRITING_MODES[mode_id]
-        max_new_tokens = min(mode_spec.max_new_tokens, plan.max_output_tokens)
+        max_new_tokens = max(mode_spec.max_new_tokens, plan.max_output_tokens)
 
         loop = asyncio.get_running_loop()
         queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
@@ -551,7 +551,7 @@ def create_app(
                 role = "assistant"
             content = str(item.get("content") or "").strip()
             if role in {"user", "assistant"} and content:
-                history.append({"role": role, "content": content[:2400]})
+                history.append({"role": role, "content": content[:8000]})
         if not history or history[-1]["role"] != "user":
             return JSONResponse({"error": "Không có lượt hỏi hợp lệ để Meiiie trả lời."}, status_code=400)
 
@@ -579,7 +579,9 @@ def create_app(
             )
 
         mode_spec = WRITING_MODES[mode_id]
-        max_new_tokens = min(mode_spec.max_new_tokens, 256)
+        req_max = body.get("max_new_tokens")
+        max_new_tokens = int(req_max) if req_max is not None else mode_spec.max_new_tokens
+        max_new_tokens = max(64, min(max_new_tokens, 3584))
         use_remote_gpu = bool(resolved_gpu_url and model_spec.id in GPU_BACKEND_MODEL_IDS)
 
         async def public_event_stream():

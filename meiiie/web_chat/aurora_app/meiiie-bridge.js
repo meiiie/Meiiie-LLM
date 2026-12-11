@@ -1,12 +1,12 @@
 /* Meiiie Local-First Public Demo Bridge for authentic Neko Aurora UI
  * - Keeps 100% of every visitor's bots, settings, and chat history privately in their own browser localStorage.
- * - Streams real Vietnamese replies directly from Meiiie-1B v4 on batched A100 GPU (with automatic fallback) and zero serial queue.
+ * - Streams rich, full-length Vietnamese replies directly from Meiiie Ngo 1.2 on batched A100 GPU (with automatic fallback) and zero serial queue.
  * - Shows an explicit first-visit consent modal for anonymized training-data contribution.
  */
 (function () {
   "use strict";
 
-  const STORE_KEY = "meiiie.aurora.workspace.v3";
+  const STORE_KEY = "meiiie.aurora.workspace.v4";
   const CONSENT_KEY = "meiiie.training_consent.v1";
   const REAL_FETCH = window.fetch.bind(window);
   const REAL_ES = window.EventSource;
@@ -62,13 +62,13 @@
       wrap.setAttribute("aria-labelledby", "meiiieConsentTitle");
       wrap.innerHTML = `
         <div class="meiiie-consent-card">
-          <div class="meiiie-consent-badge"><span class="meiiie-consent-badge-dot"></span>Meiiie-1B v4 · Neko Core Open Demo</div>
+          <div class="meiiie-consent-badge"><span class="meiiie-consent-badge-dot"></span>Meiiie Ngo 1.2 · Neko Core Open Demo</div>
           <h2 class="meiiie-consent-title" id="meiiieConsentTitle">Điều khoản trải nghiệm &amp; dữ liệu huấn luyện</h2>
-          <p class="meiiie-consent-lead">Chào mừng bạn dùng thử <strong>Meiiie-1B v4</strong>, mô hình ngôn ngữ thuần Việt 1 tỷ tham số do Neko Core huấn luyện từ đầu. Trước khi bắt đầu, vui lòng xác nhận đồng ý với nguyên tắc sau:</p>
+          <p class="meiiie-consent-lead">Chào mừng bạn dùng thử <strong>Meiiie Ngo 1.2</strong>, mô hình ngôn ngữ thuần Việt 1 tỷ tham số do Neko Core huấn luyện từ đầu. Trước khi bắt đầu, vui lòng xác nhận đồng ý với nguyên tắc sau:</p>
           <ul class="meiiie-consent-points">
             <li><strong>Cải thiện mô hình tiếng Việt:</strong> Nội dung hội thoại thử nghiệm của bạn sẽ được lưu trữ ẩn danh để hỗ trợ đánh giá chất lượng và huấn luyện các thế hệ Meiiie tốt hơn trong tương lai.</li>
             <li><strong>Bảo vệ quyền riêng tư:</strong> Dữ liệu lưu ẩn danh không gắn tài khoản cá nhân hay địa chỉ IP. Tuy nhiên, vui lòng <strong>không nhập mật khẩu, thông tin ngân hàng, căn cước hoặc bí mật cá nhân</strong>.</li>
-            <li><strong>Bản nghiên cứu đang phát triển:</strong> Meiiie-1B v4 là mô hình 1B mới ra mắt, đôi khi vẫn có thể sai sót về sự kiện hoặc số liệu; hãy kiểm chứng lại thông tin quan trọng.</li>
+            <li><strong>Bản nghiên cứu đang phát triển:</strong> Meiiie Ngo 1.2 là mô hình 1B mới ra mắt, đôi khi vẫn có thể sai sót về sự kiện hoặc số liệu; hãy kiểm chứng lại thông tin quan trọng.</li>
           </ul>
           <label class="meiiie-consent-check" id="meiiieConsentCheckRow">
             <input type="checkbox" id="meiiieConsentCheckbox">
@@ -154,7 +154,7 @@
     const avail = serverModels.filter((m) => m.available);
     const list = avail.length
       ? avail
-      : [{ id: "meiiie-1b-v4", name: "Meiiie 1B v4 · Neko Core", short_name: "Meiiie 1B v4", params_label: "991M" }];
+      : [{ id: "meiiie-1b-v4", name: "Meiiie Ngo 1.2 · Neko Core", short_name: "Meiiie Ngo 1.2", params_label: "991M" }];
 
     return list.map((m) => ({
       id: encodeSelection(m.id, "chat"),
@@ -168,7 +168,7 @@
   function aiInfoFor(selection) {
     const { modelId } = decodeSelection(selection);
     const spec = serverModels.find((m) => m.id === modelId) || serverModels[0];
-    const shortName = spec ? (spec.short_name || spec.name) : "Meiiie 1B v4";
+    const shortName = spec ? (spec.short_name || spec.name) : "Meiiie Ngo 1.2";
     const unifiedSel = encodeSelection(spec ? spec.id : (modelId || defaultModelId), "chat");
     return {
       configured: true,
@@ -185,24 +185,24 @@
     return [
       {
         id: "meiiie-1b-v4",
-        name: "Meiiie 1B v4",
-        desc: "Mô hình thuần Việt 1 tỷ tham số · 25 tỷ token từ đầu (A100 GPU, không hàng đợi)",
+        name: "Meiiie Ngo 1.2",
+        desc: "Mô hình thuần Việt 1 tỷ tham số · 25 tỷ token từ đầu (A100 GPU, trả lời đầy đặn không cắt ngắn)",
         av: { shape: 1, color: 0 },
         pin: true,
         status: "idle",
         t,
-        snip: "Sẵn sàng trò chuyện tiếng Việt mượt mà cùng bạn.",
+        snip: "Sẵn sàng trò chuyện tiếng Việt sâu sắc, tự nhiên cùng bạn.",
         modelSel: encodeSelection("meiiie-1b-v4", "chat"),
         starters: [
-          "Chào Meiiie, giới thiệu ngắn gọn về bạn nhé",
-          "Giải thích dễ hiểu vì sao trời mưa mùa hạ hay có mùi đất rất đặc trưng",
-          "Tối nay hơi mệt, nói vài lời trò chuyện nhẹ nhàng và chân thành nhé",
+          "Chào Meiiie, giới thiệu về bạn và kể một câu chuyện nhỏ về chiều mưa Hà Nội nhé",
+          "Giải thích cặn kẽ vì sao trời mưa mùa hạ hay có mùi đất rất đặc trưng",
+          "Tối nay hơi mệt sau một ngày dài, ngồi trò chuyện nhẹ nhàng và chân thành với mình nhé",
         ],
       },
       {
         id: "meiiie-lucbat",
         name: "Lục Bát",
-        desc: "Meiiie 1B v4 sáng tác thơ lục bát & tự động kiểm tra niêm luật vần điệu",
+        desc: "Meiiie Ngo 1.2 sáng tác thơ lục bát & tự động kiểm tra niêm luật vần điệu",
         av: { shape: 4, color: 3 },
         pin: true,
         status: "idle",
@@ -210,15 +210,15 @@
         snip: "Tự động kiểm tra vần bằng trắc lục bát.",
         modelSel: encodeSelection("meiiie-1b-v4", "poem"),
         starters: [
-          "Viết giúp mình 4 câu thơ lục bát về buổi chiều mưa nhỏ bên hiên nhà",
-          "Làm 4 câu lục bát về hoa sen mùa hạ",
-          "Làm 4 câu thơ lục bát chúc bình an gửi mẹ",
+          "Viết giúp mình 8 câu thơ lục bát về buổi chiều mưa nhỏ bên hiên nhà",
+          "Làm 6 câu lục bát về hoa sen mùa hạ",
+          "Làm 8 câu thơ lục bát chúc bình an gửi mẹ",
         ],
       },
       {
         id: "meiiie-tanvan",
         name: "Tản Văn",
-        desc: "Meiiie 1B v4 viết tản văn, lời chúc ấm áp & đồng sáng tác tiếng Việt",
+        desc: "Meiiie Ngo 1.2 viết tản văn sâu lắng, lời chúc ấm áp & đồng sáng tác tiếng Việt",
         av: { shape: 6, color: 5 },
         pin: true,
         status: "idle",
@@ -226,9 +226,9 @@
         snip: "Viết tản văn và lời chúc tự nhiên, giàu chất Việt.",
         modelSel: encodeSelection("meiiie-1b-v4", "essay"),
         starters: [
-          "Viết một lời chúc sinh nhật ấm áp, chân thành gửi bạn thân",
-          "Viết đoạn tản văn ngắn về mùi hoa sữa cuối thu Hà Nội",
-          "Viết vài dòng thư tay cảm ơn một người thầy cũ",
+          "Viết một bài tản văn đầy đặn về mùi hoa sữa và gió heo may cuối thu Hà Nội",
+          "Viết một lời chúc sinh nhật ấm áp, chân thành và sâu sắc gửi bạn thân",
+          "Viết một bức thư tay cảm ơn người thầy cũ đã dìu dắt năm tháng học trò",
         ],
       },
       {
@@ -279,8 +279,9 @@
               a.desc = "Trò chuyện tiếng Việt · 350M v3 Chặng 6B SFT v10 (5,46B token · 86,7% đa lượt)";
             }
             if (typeof a.modelSel === "string" && a.modelSel.includes("::")) {
-              const { modelId } = decodeSelection(a.modelSel);
-              a.modelSel = encodeSelection(modelId, "chat");
+              const { modelId, mode } = decodeSelection(a.modelSel);
+              const keepMode = a.id === "meiiie-lucbat" ? "poem" : a.id === "meiiie-tanvan" ? "essay" : (mode || "chat");
+              a.modelSel = encodeSelection(modelId, keepMode);
             }
           });
           return parsed;
@@ -419,7 +420,7 @@
     activeRuns.set(agentId, runState);
 
     agent.status = "working";
-    agent.activeModel = spec ? (spec.short_name || spec.name) : "Meiiie 350M v3";
+    agent.activeModel = spec ? (spec.short_name || spec.name) : "Meiiie Ngo 1.2";
     saveStore(DB);
     emitSSE("agent", hydrateAgent(agent));
 

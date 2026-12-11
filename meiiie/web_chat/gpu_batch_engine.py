@@ -74,8 +74,11 @@ class _ActiveSlot:
     mode_id: str
     temperature: float
     top_p: float
+    min_p: float
     repetition_penalty: float
     max_new_tokens: int
+    eos_taper_steps: int
+    eos_taper_penalty: float
     raw_domain_tag: str | None
     prompt_tokens: int
     prev_assistant_ids: list[int]
@@ -471,17 +474,29 @@ class BatchedMeiiieGPUEngine:
         generated_ids: Sequence[int],
         temperature: float,
         top_p: float,
+        min_p: float = 0.0,
         repetition_penalty: float,
         prev_assistant_ids: Sequence[int] = (),
         banned_next_ids: Sequence[int] = (),
+        stop_ids: Sequence[int] = (),
+        eos_taper_steps: int = 0,
+        eos_taper_penalty: float = 0.0,
     ) -> int:
         scores = logits_1d_cpu.clone()
         if banned_next_ids:
             for tid in banned_next_ids:
                 if 0 <= int(tid) < scores.numel():
                     scores[int(tid)] = float("-inf")
+        if eos_taper_steps > 0 and eos_taper_penalty > 0.0 and stop_ids:
+            step = len(generated_ids)
+            if step < eos_taper_steps:
+                frac = 1.0 - (step / float(eos_taper_steps))
+                for sid in stop_ids:
+                    if 0 <= int(sid) < scores.numel():
+                        scores[int(sid)] -= eos_taper_penalty * frac
         if repetition_penalty != 1.0 and generated_ids:
-            seen = torch.tensor(sorted(set(generated_ids)), dtype=torch.long)
+            recent = generated_ids[-160:]
+            seen = torch.tensor(sorted(set(recent)), dtype=torch.long)
             vals = scores[seen]
             scores[seen] = torch.where(vals > 0, vals / repetition_penalty, vals * repetition_penalty)
         if prev_assistant_ids:
@@ -495,13 +510,20 @@ class BatchedMeiiieGPUEngine:
         if temperature <= 0.0:
             return int(torch.argmax(scores).item())
         scaled = scores / temperature
-        if 0.0 < top_p < 1.0:
-            k = min(128, int(scaled.numel()))
+        if 0.0 < top_p < 1.0 or min_p > 0.0:
+            k = min(160, int(scaled.numel()))
             top_vals, top_idx = torch.topk(scaled, k=k, largest=True, sorted=True)
             sorted_probs = F.softmax(top_vals, dim=-1)
-            cum = torch.cumsum(sorted_probs, dim=-1)
-            remove = (cum - sorted_probs) > top_p
-            sorted_probs = sorted_probs.masked_fill(remove, 0.0)
+            if min_p > 0.0:
+                p_max = sorted_probs[0]
+                keep = sorted_probs >= (p_max * min_p)
+                keep[0] = True
+                sorted_probs = torch.where(keep, sorted_probs, torch.zeros_like(sorted_probs))
+            if 0.0 < top_p < 1.0:
+                cum = torch.cumsum(sorted_probs, dim=-1)
+                remove = (cum - sorted_probs) > top_p
+                remove[0] = False
+                sorted_probs = sorted_probs.masked_fill(remove, 0.0)
             total = sorted_probs.sum()
             if total > 0:
                 sorted_probs = sorted_probs / total
@@ -587,13 +609,16 @@ class BatchedMeiiieGPUEngine:
             return None
 
         mode = WRITING_MODES.get(req.mode_id, WRITING_MODES["chat"])
-        limit = mode.max_new_tokens if req.max_new_tokens is None else max(16, min(int(req.max_new_tokens), 512))
-        prompt_text = self.build_prompt(req.messages, mode.id, limit)
+        # No artificial low output cap: allow generating cleanly up to the full remaining KV cache!
+        prompt_text = self.build_prompt(req.messages, mode.id, min(mode.max_new_tokens, self.max_cache_len // 2))
         prompt_ids = self.tok.encode(prompt_text, add_special_tokens=False).ids or [self.eos_id]
-        max_prompt = max(16, self.max_cache_len - limit - 4)
+        max_prompt = max(64, self.max_cache_len - 256)
         if len(prompt_ids) > max_prompt:
             prompt_ids = prompt_ids[-max_prompt:]
         prompt_len = len(prompt_ids)
+        remaining_ctx = max(64, self.max_cache_len - prompt_len - 4)
+        requested = mode.max_new_tokens if req.max_new_tokens is None else max(16, int(req.max_new_tokens))
+        limit = min(requested, remaining_ctx)
 
         prev_asst_text = ""
         for m in reversed(req.messages):
@@ -629,8 +654,11 @@ class BatchedMeiiieGPUEngine:
             mode_id=mode.id,
             temperature=mode.temperature,
             top_p=mode.top_p,
+            min_p=mode.min_p,
             repetition_penalty=mode.repetition_penalty,
             max_new_tokens=limit,
+            eos_taper_steps=mode.eos_taper_steps,
+            eos_taper_penalty=mode.eos_taper_penalty,
             raw_domain_tag=mode.raw_domain_tag,
             prompt_tokens=prompt_len,
             prev_assistant_ids=prev_asst_ids,
@@ -646,23 +674,25 @@ class BatchedMeiiieGPUEngine:
 
     def _apply_sampled_token(self, slot: _ActiveSlot, logits_1d_cpu: torch.Tensor) -> None:
         banned_ids: tuple[int, ...] = ()
-        if (
-            slot.raw_domain_tag is None
-            and slot.step < 18
-            and slot.generated_ids
-            and self._self_name_starter_ids
-        ):
-            if _SELF_GREETING_VOCATIVE_RE.search(self.tok.decode(slot.generated_ids)):
+        if slot.raw_domain_tag is None and self._self_name_starter_ids:
+            if slot.step == 0:
                 banned_ids = self._self_name_starter_ids
+            elif slot.step < 18 and slot.generated_ids:
+                if _SELF_GREETING_VOCATIVE_RE.search(self.tok.decode(slot.generated_ids)):
+                    banned_ids = self._self_name_starter_ids
 
         next_id = self._sample_row_cpu(
             logits_1d_cpu,
             generated_ids=slot.generated_ids,
             temperature=slot.temperature,
             top_p=slot.top_p,
+            min_p=slot.min_p,
             repetition_penalty=slot.repetition_penalty,
             prev_assistant_ids=slot.prev_assistant_ids,
             banned_next_ids=banned_ids,
+            stop_ids=self.stop_ids,
+            eos_taper_steps=slot.eos_taper_steps,
+            eos_taper_penalty=slot.eos_taper_penalty,
         )
         if next_id in self.stop_ids:
             slot.stop_reason = "stop"

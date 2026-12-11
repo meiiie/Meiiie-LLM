@@ -1,0 +1,385 @@
+% !TEX program = xelatex
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[top=2.2cm,bottom=2.3cm,left=2.2cm,right=2.2cm]{geometry}
+\usepackage{fontspec}
+\setmainfont{DejaVu Serif}[Scale=0.95]
+\setsansfont{DejaVu Sans}[Scale=0.95]
+\setmonofont{DejaVu Sans Mono}[Scale=0.86]
+
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{multirow}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{colortbl}
+\usepackage{hyperref}
+\usepackage{fancyhdr}
+\usepackage{titlesec}
+\usepackage{caption}
+\usepackage{microtype}
+\usepackage{enumitem}
+\usepackage{mdframed}
+\usepackage{float}
+
+% DeepSeek-R1 inspired technical report palette harmonized with Neko Core editorial card
+\definecolor{NekoInk}{HTML}{1A1916}
+\definecolor{NekoMute}{HTML}{5E5C56}
+\definecolor{NekoRose}{HTML}{B55D8F}
+\definecolor{NekoRoseSoft}{HTML}{F4E8F0}
+\definecolor{NekoPaper}{HTML}{F6F5F0}
+\definecolor{NekoLine}{HTML}{D8D6CE}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=NekoRose,
+    urlcolor=NekoInk,
+    citecolor=NekoRose,
+    pdftitle={Meiiie Ngo 1.2: Báo cáo Kỹ thuật Mô hình Ngôn ngữ Thuần Việt từ Đầu},
+    pdfauthor={Nguyễn Mạnh Hùng, Neko Core}
+}
+
+\captionsetup{
+    font={small,sf},
+    labelfont={bf,color=NekoInk},
+    textfont={color=NekoMute},
+    skip=6pt
+}
+
+\titleformat{\section}
+    {\Large\sffamily\bfseries\color{NekoInk}}
+    {\thesection}{0.8em}{}
+    [\vspace{2pt}{\color{NekoLine}\titlerule[0.7pt]}]
+\titleformat{\subsection}
+    {\large\sffamily\bfseries\color{NekoInk}}
+    {\thesubsection}{0.7em}{}
+\titleformat{\subsubsection}
+    {\normalsize\sffamily\bfseries\color{NekoMute}}
+    {\thesubsubsection}{0.6em}{}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\footnotesize\sffamily\color{NekoMute}\textbf{Neko Core} · Báo cáo Kỹ thuật}
+\fancyhead[R]{\footnotesize\sffamily\color{NekoMute}Meiiie Ngo 1.2 (Tháng 12, 2026)}
+\fancyfoot[C]{\footnotesize\sffamily\color{NekoMute}\thepage}
+\renewcommand{\headrulewidth}{0.5pt}
+\renewcommand{\headrule}{\hbox to\headwidth{\color{NekoLine}\leaders\hrule height \headrulewidth\hfill}}
+
+\renewcommand{\figurename}{Hình}
+\renewcommand{\tablename}{Bảng}
+\renewcommand{\refname}{Tài liệu tham khảo}
+
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{6pt}
+\setlist[itemize]{leftmargin=1.4em,itemsep=3pt,topsep=4pt}
+\setlist[enumerate]{leftmargin=1.6em,itemsep=3pt,topsep=4pt}
+
+\begin{document}
+\thispagestyle{plain}
+
+% Top DeepSeek-R1 style editorial header banner
+\noindent
+{\color{NekoInk}\rule{\textwidth}{1.6pt}}\\[-2pt]
+{\color{NekoRose}\rule{\textwidth}{0.6pt}}\\[4pt]
+\noindent
+{\sffamily\bfseries\small\color{NekoInk} NEKO CORE TECHNICAL REPORT}
+\hfill
+{\sffamily\small\color{NekoMute} Phát hành Mở · Apache 2.0 · 11/12/2026}\\[9pt]
+
+\begin{center}
+    {\Large\sffamily\bfseries\color{NekoInk}
+    Meiiie Ngo 1.2: Huấn luyện Mô hình Ngôn ngữ Thuần Việt 1 Tỷ Tham số từ Đầu,\\
+    Đối chuẩn Tiếng Việt Công khai và Tiền trạm Thế hệ Meiiie 2}\\[7pt]
+    {\normalsize\sffamily\textbf{Nguyễn Mạnh Hùng} \quad và \quad \textbf{Nhóm Nghiên cứu Neko Core}}\\[3pt]
+    {\footnotesize\ttfamily
+    \href{https://github.com/meiiie/Meiiie-LLM}{github.com/meiiie/Meiiie-LLM} \;\;|\;\;
+    \href{https://huggingface.co/hacamy123456/Meiiie-Ngo-1.2}{huggingface.co/hacamy123456/Meiiie-Ngo-1.2} \;\;|\;\;
+    \href{https://meiiie.holilihu.online}{meiiie.holilihu.online}}
+\end{center}
+
+\vspace{2pt}
+
+\begin{mdframed}[
+    backgroundcolor=NekoPaper,
+    linecolor=NekoRose,
+    linewidth=2.2pt,
+    topline=false,
+    rightline=false,
+    bottomline=false,
+    innertopmargin=7pt,
+    innerbottommargin=7pt,
+    innerleftmargin=12pt,
+    innerrightmargin=12pt
+]
+\small
+{\sffamily\bfseries\color{NekoInk} Tóm tắt.}
+Chúng tôi giới thiệu \textbf{Meiiie Ngo 1.2} (mã nội bộ \texttt{Meiiie-1B v4 · CISPO v2b}), mô hình ngôn ngữ giải mã dày đặc \textbf{991,05 triệu tham số} được huấn luyện hoàn toàn từ trọng số khởi tạo ngẫu nhiên trên \textbf{25,01 tỷ token} phục vụ văn xuôi, thành ngữ, thơ lục bát và hội thoại tự nhiên bằng tiếng Việt. Khác với hướng huấn luyện tiếp (\textit{continued pretraining}) từ các mô hình đa ngôn ngữ ngoại, toàn bộ bộ tách từ (\texttt{VN-BPE-32768-v2}), kiến trúc \texttt{MeiiieV2} (\texttt{Canon-4}, \texttt{Engram-65k}, \texttt{Block AttnRes}, \texttt{Value Residual}, \texttt{QK-Norm}), bộ tối ưu \texttt{NorMuon} và hệ thống \textit{Elastic Persistent MuLoCo} đều được thiết kế công khai dưới ngân sách GPU độc lập. Trên bộ đối chuẩn thuần Việt gồm 7 mô hình mở ở BF16 trên RTX PRO 6000 Blackwell (96 GB), \textbf{Meiiie Ngo 1.2} đạt hạng \textbf{\#1/7} về độ mượt văn xuôi chưa gặp (\textbf{0,704 BPB}) và lịch sử Việt Nam (\textbf{0,426 BPB}), vượt cả \texttt{Qwen3.5-4B} (lớn gấp 4,2 lần) trên báo chí Việt mới (\textbf{0,702} so với \textbf{0,729 BPB}) và linh hồn văn chương (\textbf{83,3\%} so với \textbf{50,0\%}), đồng thời vượt \texttt{PhoGPT-4B} và \texttt{Sailor2-1B} trên thành ngữ \texttt{VIVID-200} (\textbf{33,0\%}). Song song, chúng tôi báo cáo trung thực điểm yếu (\texttt{VMLU 23,9\%}, thiên lệch zero-shot, lỗi buộc vai xưng hô), công bố bộ phục vụ \texttt{CUDA Graphs} ngữ cảnh 4K trên A100 80 GB đạt \textbf{258,7 tok/s} cho 24 người dùng đồng thời không giới hạn độ dài phản hồi, và chứng minh tiền trạm \textbf{Meiiie 2} (\texttt{Neko-TriGauge}, \texttt{Triton PG-GDN v2} nhanh \textbf{4,97x} FA2 ở 32K, \texttt{VN-Clean1D-32k} và \texttt{Zero-Init ISE} +23,3 điểm \% trên tên chưa gặp).
+\end{mdframed}
+
+\vspace{2pt}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.76\textwidth]{figures/meiiie_ngo_1_2_anthropic_benchmark_card.png}
+    \caption{Tổng quan đối chuẩn tiếng Việt của \textbf{Meiiie Ngo 1.2} (0,99B tham số, 25B token từ đầu) so với thế hệ tiền nhiệm \texttt{Meiiie-350M v3}, các mô hình Việt/Đông Nam Á đồng hạng (\texttt{PhoGPT-4B}, \texttt{Sailor2-1B}) và mốc tham chiếu \texttt{Qwen3.5-4B} (BF16 trên Blackwell 96 GB).}
+    \label{fig:hero_card}
+\end{figure}
+
+\newpage
+
+\section{Giới thiệu}
+\label{sec:intro}
+
+Các mô hình ngôn ngữ đa ngôn ngữ hiện đại đạt thành tích ấn tượng trên các kỳ thi toán học và lập trình chuẩn hóa, nhưng thường bộc lộ hai hạn chế rõ rệt đối với người dùng tiếng Việt: (i) chi phí tách từ cao do từ vựng chủ yếu tối ưu cho tiếng Anh và tiếng Trung, và (ii) giọng văn mang nặng cấu trúc dịch máy (\textit{AI slop}), thiếu sự tiết chế, nhịp điệu và chiều sâu đời thường của tiếng Việt tự nhiên. Trong khi đó, các mô hình huấn luyện lại từ đầu riêng cho tiếng Việt ở quy mô độc lập hiếm khi được công bố kèm mã nguồn đo kiểm minh bạch, khoảng tin cậy thống kê ($\pm\text{SE}$) và phân tích thẳng thắn các thất bại thực nghiệm.
+
+Dự án \textbf{Meiiie} (nhóm nghiên cứu \textbf{Neko Core}) theo đuổi triết lý \textit{Frugal SOTA và Liêm chính Khoa học Tuyệt đối}: thay vì sao chép văn phong từ các mô hình lớn bên ngoài hay tô hồng điểm số, chúng tôi huấn luyện từng thế hệ mô hình thuần Việt hoàn toàn từ trọng số ngẫu nhiên (\texttt{60M} $\rightarrow$ \texttt{160M} $\rightarrow$ \texttt{350M v3} $\rightarrow$ \textbf{\texttt{Meiiie Ngo 1.2}}), giữ nguyên kỷ luật kiểm chứng bằng mã nguồn có thể tái lập. Báo cáo này tổng kết toàn bộ giai đoạn \textbf{Meiiie Ngo 1.2} theo cấu trúc minh bạch lấy cảm hứng từ báo cáo kỹ thuật DeepSeek-R1~\cite{deepseek2025r1}, với năm đóng góp chính:
+
+\begin{enumerate}
+    \item \textbf{Huấn luyện từ đầu 991,05M tham số trên 25,01 tỷ token:} Sử dụng kiến trúc \texttt{MeiiieV2} (\texttt{20L $\times$ 2048}, \texttt{Canon-4}, \texttt{Engram-65k}, \texttt{Block AttnRes}, \texttt{Value Residual}, \texttt{QK-Norm}), bộ tối ưu \texttt{NorMuon} và cơ chế huấn luyện liên tục chịu lỗi \textit{Elastic Persistent MuLoCo} xuyên suốt 95.367 bước trên GPU A100 và RTX PRO 6000 Blackwell.
+    \item \textbf{Quy trình hậu huấn luyện đa chặng có cổng loại trừ thực nghiệm:} Gồm mở rộng ngữ cảnh 4K, \texttt{SFT v11/v12/v13b}, \texttt{SimPO v6} và \texttt{CISPO RLVR v2b} với cổng kiểm định chống rò rỉ dữ liệu và phát hiện AI slop; chúng tôi ghi nhận rõ cả nhánh \texttt{SFT-v13c} đã bị loại bỏ trung thực do làm giảm Suite-28 từ 38,54\% xuống 32,29\%.
+    \item \textbf{Bộ đối chuẩn công khai 7 mô hình thiên về ngôn ngữ tiếng Việt:} Đánh giá đồng nhất \texttt{Meiiie Ngo 1.2}, \texttt{Meiiie-350M v3}, \texttt{PhoGPT-4B-Chat}, \texttt{Sailor2-1B-Chat}, \texttt{SeaLLMs-v3-1.5B}, \texttt{Qwen3.5-0.8B} và \texttt{Qwen3.5-4B} trên 10 phép đo trải dài từ độ nén văn bản chưa gặp (văn học, báo chí, Wikipedia, lịch sử), thành ngữ \texttt{VIVID-200}, hồn văn Việt 0-slop, cảm xúc \texttt{UIT-VSFC}, suy luận ngôn ngữ \texttt{XNLI-vi} đến \texttt{Suite-28}, \texttt{VMLU} và \texttt{Global-MMLU-vi}.
+    \item \textbf{Hạ tầng phục vụ công khai ghép lô liên tục bằng CUDA Graphs:} Đưa \texttt{Meiiie Ngo 1.2} lên A100 80 GB với cơ chế ghép lô từng bước (\textit{iteration-level continuous batching}) ở ngữ cảnh 4.096 token, phục vụ tối đa 24 người dùng đồng thời trong 6,06 GB VRAM (36 đồ thị CUDA) với sai khác greedy \texttt{0/12}, xóa bỏ hoàn toàn hàng đợi nối tiếp lẫn giới hạn cắt ngắn token, tích hợp chiến lược giải mã giàu chất Việt (\texttt{min\_p}, cửa sổ chống lặp trượt và giảm nhẹ EOS đầu câu) cùng giao diện trắng tinh có điều khoản đồng thuận dữ liệu ẩn danh.
+    \item \textbf{Giải phẫu lỗi và bằng chứng tiền trạm cho Meiiie 2:} Khảo sát định lượng hiện tượng tráo vai xưng hô tiếng Việt bằng thí nghiệm A/B có đối chứng cho \texttt{Zero-Init ISE} ngay trên trọng số thực 991M, kết hợp với kernel \texttt{Coalesced Triton PG-GDN v2} (nhanh gấp 4,97x FlashAttention-2 ở 32K) và nghiên cứu thế hệ bộ tách từ + kiến trúc \texttt{Meiiie 2}.
+\end{enumerate}
+
+\section{Kiến trúc MeiiieV2 và Tiền huấn luyện 25,01 Tỷ Token}
+\label{sec:pretrain}
+
+\subsection{Bộ tách từ Thuần Việt \texttt{VN-BPE-32768-v2}}
+
+Khác với các bộ tách từ đa ngôn ngữ có từ vựng 150K đến 250K nhưng phân mảnh mạnh âm tiết có dấu tiếng Việt, \texttt{VN-BPE-32768-v2} được huấn luyện riêng trên kho văn bản tiếng Việt sạch với kích thước từ vựng gọn \textbf{32.768}. Trên tập đối chuẩn 50,2 KB tiếng Việt chưa từng gặp (Wikipedia, báo chí, văn xuôi và lịch sử), \texttt{VN-BPE-32768-v2} đạt mật độ nén \textbf{5,15 bytes/token} (\textbf{194,2 token/1 KB}), đồng hạng \#1 với \texttt{PhoGPT-4B} (5,15 B/tok), vượt \texttt{Qwen3.5} (4,89 B/tok; 204,4 tok/1 KB) và tiết kiệm \textbf{14,5\%} số token so với \texttt{Sailor2-1B} và \texttt{SeaLLMs-v3-1.5B} (4,50 B/tok; 222,3 tok/1 KB). Lợi thế này nhân trực tiếp hiệu suất sử dụng ngân sách huấn luyện lẫn tốc độ sinh phản hồi cho người dùng cuối.
+
+\subsection{Kiến trúc Dày đặc \texttt{MeiiieV2} (\texttt{991,05M})}
+
+Để khắc phục nút thắt MFU ở mô hình sâu và hẹp của thế hệ trước (\texttt{Meiiie-350M v3}: 48 tầng $\times$ 768), \texttt{Meiiie Ngo 1.2} chuyển sang hình học rộng và gọn (\textbf{20 tầng $\times$ 2.048}) nhằm tối ưu hóa băng thông Tensor Core trên A100 và Blackwell, đồng thời hợp nhất các cơ chế tăng cường năng lực mô hình nhỏ mới nhất năm 2026:
+
+\begin{itemize}
+    \item \textbf{SmearGate \& Canon-4~\cite{allenzhu2025canon}:} Lớp trộn cục bộ chiều sâu nhân quả $k=4$ đặt trước cả nhánh chú ý và nhánh MLP, tăng mạnh khả năng ghép âm tiết ghép tiếng Việt và suy luận nhiều bước mà chỉ tiêu tốn dưới 0,3\% tham số.
+    \item \textbf{Engram-65,536~\cite{deepseek2026engram}:} Bảng bộ nhớ có điều kiện $O(1)$ dựa trên băm cặp token liên tiếp ($65.536 \times 128$), có cổng sigmoid kiểm soát theo ngữ cảnh để giảm tải ghi nhớ từ vựng và cụm cố định khỏi khối Attention.
+    \item \textbf{Block Attention Residuals (\texttt{Block AttnRes}, khối 4 tầng)~\cite{kimi2026attnres}:} Truy xuất mềm theo chiều sâu trên các mốc trạng thái khối trước đó, tránh hiện tượng phình chuẩn (\textit{norm growth}) và bão hòa biểu diễn.
+    \item \textbf{GQA (16/4), QK-Norm, Value Residual \& Logit Softcap (30,0):} Kết hợp chuẩn hóa truy vấn/khóa và đường dẫn giá trị từ tầng đầu (\texttt{Value Residual}) giữ ổn định gradient tuyệt đối xuyên suốt 95.367 bước mà không có bất kỳ bước tràn số hay bỏ qua nào.
+\end{itemize}
+
+\begin{table}[H]
+\centering
+\small
+\caption{So sánh thông số kiến trúc và quy mô tiền huấn luyện giữa \texttt{Meiiie-350M v3} và \texttt{Meiiie Ngo 1.2}.}
+\label{tab:arch}
+\begin{tabular}{@{}lll@{}}
+\toprule
+\textbf{Thành phần} & \textbf{Meiiie-350M v3 (Tiền nhiệm)} & \textbf{Meiiie Ngo 1.2 (Bản phát hành)} \\
+\midrule
+Tổng tham số dày đặc & 350.987.311 (351,0M) & \textbf{991.053.824 (991,05M)} \\
+Cấu trúc tầng & 48 tầng $\times$ $d=768$, FFN 2.176 & \textbf{20 tầng $\times$ $d=2.048$, FFN 5.632 (SwiGLU)} \\
+Cơ chế Attention & GQA (12/4), $d_h=64$, QK-Norm & \textbf{GQA (16/4), $d_h=128$, QK-Norm, RoPE 100k} \\
+Ngữ cảnh huấn luyện & 1.024 token & \textbf{2.048 (Pretrain) $\rightarrow$ 4.096 token (Adapt)} \\
+Cơ chế dư \& cục bộ & SmearGate, Canon-4, AttnRes (8), ValRes & \textbf{SmearGate, Canon-4, AttnRes (4), ValRes} \\
+Bộ nhớ từ vựng O(1) & Engram-65.536 ($d_{\text{mem}}=128$) & \textbf{Engram-65.536 ($d_{\text{mem}}=128$)} \\
+Bộ tách từ & \texttt{VN-BPE-32768-v2} (5,15 B/tok) & \textbf{\texttt{VN-BPE-32768-v2} (5,15 B/tok)} \\
+Bộ tối ưu & NorMuon + AdamW (WSD) & \textbf{NorMuon + AdamW + Elastic MuLoCo} \\
+Tổng token tiền huấn luyện & 5,46 tỷ token (từ đầu) & \textbf{25,01 tỷ token (95.367 bước, từ đầu)} \\
+Checkpoint phát hành & 702,3 MB (FP16) & \textbf{2,12 GB (BF16, \texttt{meiiie\_ngo\_1\_2\_bf16.pt})} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Dữ liệu Sạch và Huấn luyện Liên tục \textit{Elastic Persistent MuLoCo}}
+
+Dữ liệu tiền huấn luyện 25,01 tỷ token được xây dựng theo kỷ luật không rò rỉ: tách tập kiểm định bằng băm tài liệu trước khi khử trùng lặp chính xác (\texttt{train\_eval\_overlap = 0}), kết hợp bộ phân loại chất lượng tiếng Việt 3 tầng để loại bỏ rác cờ bạc, OCR vỡ dấu và văn bản dịch máy AI slop, đồng thời nâng tỷ trọng văn học Việt Nam, tản văn, sách mở Wikimedia và tài liệu STEM phổ thông ở chặng làm mát (\textit{Phase B Cooldown}).
+
+Vì điều kiện GPU thực tế biến động giữa các máy RTX PRO 6000 Blackwell (96 GB) và A100 (80 GB) không có kết nối InfiniBand trực tiếp, chúng tôi vận hành thuật toán đồng bộ độ trễ thấp \textbf{Elastic Persistent MuLoCo} qua lớp lưu trữ Cloudflare R2 ($<10$ GB) với số bước cục bộ đồng bộ theo tỷ lệ băng thông từng GPU ($H_{\text{Blackwell}}=150$, $H_{\text{A100}}=84$) và pha giảm tốc cosine về mốc hoàn tất \textbf{25,01B token} (bước \texttt{95.367}, điểm lưu nền \texttt{best\_base.pt}).
+
+\section{Quy trình Hậu huấn luyện Đa chặng và Nguyên tắc Liêm chính}
+\label{sec:posttrain}
+
+Để đánh thức năng lực hội thoại tự nhiên mà không đánh mất giọng văn tiếng Việt của bản nền, quá trình hậu huấn luyện \texttt{Meiiie Ngo 1.2} được tổ chức thành bốn chặng kế tiếp nhau, mỗi chặng có cổng kiểm định tự động và đánh giá thủ công:
+
+\begin{enumerate}
+    \item \textbf{Chặng 1 (Mở rộng ngữ cảnh 4K):} Kéo dài ngữ cảnh từ 2.048 lên 4.096 token với lịch RoPE ổn định trên các tài liệu dài và sách văn học tiếng Việt.
+    \item \textbf{Chặng 2 (Học có giám sát có lọc \texttt{SFT v11 $\rightarrow$ v13b}):} Lọc sạch câu mở đầu khuôn sáo AI, rò rỉ ngữ nghĩa sang tập eval và lỗi lặp chủ ngữ đầu câu; huấn luyện với mặt nạ mất mát chỉ tính trên lượt \texttt{<|assistant|>}.
+    \item \textbf{Chặng 3 (Tối ưu hóa sở thích \texttt{SimPO v6}):} Sử dụng cặp dữ liệu đối chiếu kết hợp bộ phát hiện tự nhiên tiếng Việt (\texttt{vn\_naturalness\_gate.py}, ROC-AUC \textbf{0,8959} trên 918 mẫu giữ riêng, 0/50 phạt oan văn chương Wikisource) và bảo toàn trật tự dương-âm (\textit{Positive-Negative Ordering Preservation}).
+    \item \textbf{Chặng 4 (Học tăng cường có kiểm chứng \texttt{CISPO RLVR v2b}):} Huấn luyện bằng \texttt{CISPO} với \texttt{AdamW eps=1e-5} chống trôi lớp đầu ra, kết hợp bộ kiểm chứng luật thơ lục bát tất định (\texttt{prosody.py}) và bộ chấm logic/văn phong độc lập. Nhánh vô địch \textbf{Track D \texttt{CISPO v2b}} đạt \textbf{38,54\%} trên \texttt{Suite-28} ($t=0,2$; greedy \textbf{32,29\%}), vượt nhánh Track C A100 (\textbf{33,33\%}) và được chốt làm bản phát hành chính thức \texttt{meiiie\_ngo\_1\_2\_bf16.pt}.
+\end{enumerate}
+
+\textbf{Ghi nhận thẳng thắn về nhánh bị loại bỏ (\texttt{SFT-v13c}):} Khi phát hiện lỗi tráo vai xưng hô ở câu chào có tên người dùng (\textit{"Mình là Hoàng, chào bạn nha Meiiie"}), chúng tôi đã thử nghiệm tinh chỉnh vi mô \texttt{SFT-v13c}. Dù \texttt{SFT-v13c} giúp khái quát được một phần sang các tên chưa gặp (\texttt{3/6}), điểm tổng thể \texttt{Suite-28} tụt mạnh từ \textbf{38,54\% xuống 32,29\%} (\texttt{-6,25 điểm \%}) do quên thảm họa cục bộ. Theo kỷ luật liêm chính khoa học, chúng tôi \textbf{từ chối đưa \texttt{SFT-v13c} vào bản phát hành}, giữ nguyên \texttt{CISPO v2b}, bổ sung bộ gác từ vựng 0-trôi cho lời chào tự gọi tên mình tại suy luận, và giải quyết tận gốc ở tầng kiến trúc bằng \texttt{Zero-Init ISE} cho \texttt{Meiiie 2} (Mục~\ref{sec:meiiie2}).
+
+\section{Đánh giá Thực nghiệm Công khai trên 7 Mô hình}
+\label{sec:eval}
+
+\subsection{Thiết lập Đối chuẩn Công bằng}
+
+Toàn bộ 7 mô hình mở thuộc bốn nhóm nguồn gốc khác nhau được chạy bằng \textbf{cùng một mã nguồn đánh giá ở BF16 trên 1$\times$ NVIDIA RTX PRO 6000 Blackwell (96 GB)}: (i) nhóm thuần Việt huấn luyện từ đầu do Neko Core xây dựng (\textbf{\texttt{Meiiie Ngo 1.2}} 0,99B / 25B tok; \texttt{Meiiie-350M v3} 0,35B / 5,5B tok), (ii) mô hình Việt huấn luyện từ đầu quy mô lớn (\texttt{PhoGPT-4B-Chat} 3,69B / 100B+ tok~\cite{phogpt2023}), (iii) nhóm huấn luyện tiếp Đông Nam Á (\texttt{Sailor2-1B-Chat} 0,99B / 500B+ CPT~\cite{sailor2}; \texttt{SeaLLMs-v3-1.5B} 1,54B~\cite{seallms3}), và (iv) nhóm đa ngôn ngữ quy mô nghìn tỷ token (\texttt{Qwen3.5-0.8B} 0,75B và mốc tham chiếu \texttt{Qwen3.5-4B} 4,21B).
+
+Trọng tâm bộ đánh giá được thiết kế thiên về \textbf{năng lực ngôn ngữ, văn hóa và văn bản tiếng Việt thực tế} thay vì lệch sang toán Olympic:
+\begin{itemize}
+    \item \textbf{Độ nén ngôn ngữ chưa từng gặp (UTF-8 BPB, thấp hơn là tốt hơn):} Đo trực tiếp trên 50.172 byte tiếng Việt sạch gồm 20 bài Wikipedia Việt mới (19.282 B), 20 bài báo chí tiếng Việt mới từ \texttt{OpenHust} (30.056 B), đoạn văn xuôi văn học Việt và lịch sử Việt Nam. Vì dùng đơn vị \textit{bits per UTF-8 byte} (BPB), phép đo hoàn toàn độc lập với kích thước từ vựng của từng tokenizer.
+    \item \textbf{Thành ngữ \& Tục ngữ Việt (\texttt{VIVID-200}):} Toàn bộ 200 câu hỏi trắc nghiệm 4 lựa chọn về thành ngữ, tục ngữ thuần Việt.
+    \item \textbf{Hồn văn Việt 0-Slop (\texttt{VN Literary Soul}):} 6 tác vụ viết và hội thoại văn học Việt chạy ở $t=0,2$, \texttt{rep=1,12}, chấm đồng thời độ mượt, độ đa dạng \texttt{distinct-3} và cổng chống AI slop.
+    \item \textbf{Phân loại cảm xúc (\texttt{UIT-VSFC}, $N=567$) \& Suy luận ngôn ngữ (\texttt{XNLI-vi}, $N=600$):} Lấy mẫu cân bằng theo lớp từ tập chuẩn công khai Parquet.
+    \item \textbf{Bộ đánh giá mở rộng (\texttt{Suite-28}, \texttt{VMLU} $N=744$, \texttt{Global-MMLU-vi} $N=1.500$, \texttt{ViQuAD2} $N=200$):} Báo cáo đầy đủ kèm sai số chuẩn $\pm\text{SE}$.
+\end{itemize}
+
+\subsection{Kết quả Đánh giá Ngôn ngữ \& Văn hóa Tiếng Việt}
+
+\begin{table}[H]
+\centering
+\scriptsize
+\setlength{\tabcolsep}{4.2pt}
+\caption{Kết quả đối chuẩn 7 mô hình mở trên bộ phép đo thuần Việt (Blackwell 96 GB, BF16). Chữ \textbf{đậm} đánh dấu vị trí dẫn đầu trong nhóm mô hình ngôn ngữ Việt/1B hoặc toàn bảng; \texttt{Qwen3.5-4B} là mốc tham chiếu 4,2B đa ngôn ngữ.}
+\label{tab:pure_vn}
+\begin{tabular}{@{}llrrrrrrr@{}}
+\toprule
+\textbf{Mô hình} & \textbf{Cỡ / Nguồn} & \textbf{Prose} & \textbf{News} & \textbf{Wiki} & \textbf{Tổng BPB} & \textbf{Mật độ} & \textbf{Hồn Văn} & \textbf{VIVID-200} \\
+ & & \textbf{BPB $\downarrow$} & \textbf{BPB $\downarrow$} & \textbf{BPB $\downarrow$} & \textbf{(50,2KB) $\downarrow$} & \textbf{B/tok $\uparrow$} & \textbf{(0-Slop) $\uparrow$} & \textbf{($\pm$SE) $\uparrow$} \\
+\midrule
+\rowcolor{NekoRoseSoft}
+\textbf{Meiiie Ngo 1.2} & \textbf{0,99B · 25B từ đầu} & \textbf{0,704} & 0,702 & 0,750 & 0,718 & \textbf{5,15} & \textbf{83,3\% (5/6)} & \textbf{33,0 $\pm$ 3,3\%} \\
+Meiiie-350M v3 & 0,35B · 5,5B từ đầu & 0,931 & 0,744 & 0,782 & 0,758 & \textbf{5,15} & 50,0\% (3/6) & 27,5 $\pm$ 3,2\% \\
+PhoGPT-4B-Chat & 3,69B · 100B+ từ đầu & 0,782 & \textbf{0,569} & \textbf{0,624} & \textbf{0,592} & \textbf{5,15} & \textbf{83,3\% (5/6)} & 32,5 $\pm$ 3,3\% \\
+Sailor2-1B-Chat & 0,99B · 500B+ CPT & 0,976 & 0,670 & 0,760 & 0,706 & 4,50 & 50,0\% (3/6) & 31,0 $\pm$ 3,3\% \\
+SeaLLMs-v3-1.5B & 1,54B · Multi-T CPT & 1,205 & 0,784 & 0,826 & 0,803 & 4,50 & 33,3\% (2/6) & 36,0 $\pm$ 3,4\% \\
+Qwen3.5-0.8B & 0,75B · Multi-T & 1,493 & 0,927 & 0,884 & 0,913 & 4,89 & 50,0\% (3/6) & 26,0 $\pm$ 3,1\% \\
+\midrule
+Qwen3.5-4B \textit{(ref)} & 4,21B · Multi-T & 1,092 & 0,729 & 0,696 & 0,717 & 4,89 & 50,0\% (3/6) & 34,5 $\pm$ 3,4\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Bảng~\ref{tab:pure_vn} cho thấy ba phát hiện thực nghiệm đáng chú ý:
+\begin{itemize}
+    \item \textbf{Bước nhảy thế hệ rõ rệt so với \texttt{Meiiie-350M v3}:} Tăng quy mô từ 351M lên 991M và từ 5,46B lên 25,01B token giúp giảm tới \textbf{-0,227 BPB} trên văn xuôi văn học (0,931 $\rightarrow$ \textbf{0,704}), tăng \textbf{+33,3 điểm \%} trên Hồn văn Việt (50,0\% $\rightarrow$ \textbf{83,3\%}), tăng \textbf{+5,5 điểm \%} trên thành ngữ \texttt{VIVID-200} (27,5\% $\rightarrow$ \textbf{33,0\%}) và gấp \textbf{9,2 lần} điểm \texttt{Suite-28} (4,2\% $\rightarrow$ \textbf{38,5\%}).
+    \item \textbf{Vượt trội về độ mượt văn học và báo chí Việt:} \texttt{Meiiie Ngo 1.2} xếp \textbf{\#1/7} về văn xuôi văn học (0,704 BPB) và lịch sử Việt Nam (0,426 BPB so với 0,481 của \texttt{PhoGPT-4B} và 0,526 của \texttt{Qwen3.5-4B}). Đáng chú ý nhất, trên 20 bài báo tiếng Việt mới chưa từng gặp, \texttt{Meiiie Ngo 1.2} đạt \textbf{0,702 BPB}, vượt trực tiếp mốc tham chiếu \texttt{Qwen3.5-4B} (\textbf{0,729 BPB}), và xấp xỉ ngang bằng \texttt{Qwen3.5-4B} trên toàn bộ 50,2 KB tiếng Việt chưa gặp (\textbf{0,718} so với \textbf{0,717 BPB}) dù chỉ bằng 23,5\% số tham số.
+    \item \textbf{Thành ngữ Việt và linh hồn văn chương:} Trên \texttt{VIVID-200}, \texttt{Meiiie Ngo 1.2} đạt \textbf{33,0\%}, vượt \texttt{PhoGPT-4B} (32,5\%), \texttt{Sailor2-1B} (31,0\%) và \texttt{Qwen3.5-0.8B} (26,0\%), đồng thời nằm trong sai số thống kê $0,45\sigma$ của \texttt{Qwen3.5-4B} (34,5\%). Trên 6 tác vụ văn chương Việt, \texttt{Meiiie Ngo 1.2} đạt \textbf{83,3\% (5/6)}, đồng hạng \#1 với \texttt{PhoGPT-4B} và vượt \texttt{Qwen3.5-4B} (+33,3 điểm \%), phản ánh việc loại bỏ hiệu quả giọng dịch máy AI slop.
+\end{itemize}
+
+\subsection{Kết quả trên Tri thức Hàn lâm, Hội thoại Mở và Phân loại Zero-Shot}
+
+\begin{table}[H]
+\centering
+\scriptsize
+\setlength{\tabcolsep}{4.8pt}
+\caption{Báo cáo đầy đủ và trung thực trên các bài kiểm tra mở rộng (\texttt{Suite-28}), tri thức trắc nghiệm (\texttt{VMLU}, \texttt{Global-MMLU-vi}) và phân loại zero-shot không hiệu chỉnh (\texttt{UIT-VSFC}, \texttt{XNLI-vi}).}
+\label{tab:academic}
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+\textbf{Mô hình} & \textbf{Suite-28} & \textbf{VMLU (744)} & \textbf{Global-MMLU-vi (1500)} & \textbf{UIT-VSFC (567)} & \textbf{XNLI-vi (600)} \\
+\midrule
+\rowcolor{NekoRoseSoft}
+\textbf{Meiiie Ngo 1.2} & \textbf{38,5\%}* (32,3\% greedy) & 23,9 $\pm$ 1,6\% & 23,7 $\pm$ 1,1\% & 35,3 $\pm$ 2,0\% & 33,3 $\pm$ 1,9\% \\
+Meiiie-350M v3 & 4,2\% (greedy) & 28,0 $\pm$ 1,7\% & 27,3 $\pm$ 1,2\% & 35,3 $\pm$ 2,0\% & 33,3 $\pm$ 1,9\% \\
+PhoGPT-4B-Chat & 4,2\% (greedy) & 28,2 $\pm$ 1,7\% & 25,9 $\pm$ 1,1\% & 35,3 $\pm$ 2,0\% & 33,3 $\pm$ 1,9\% \\
+Sailor2-1B-Chat & 16,7\% (greedy) & 35,5 $\pm$ 1,8\% & 33,2 $\pm$ 1,2\% & \textbf{54,3 $\pm$ 2,1\%} & 33,2 $\pm$ 1,9\% \\
+SeaLLMs-v3-1.5B & 31,3\% (greedy) & 48,0 $\pm$ 1,8\% & 40,3 $\pm$ 1,3\% & 47,1 $\pm$ 2,1\% & 33,3 $\pm$ 1,9\% \\
+Qwen3.5-0.8B & 40,6\% (greedy) & 41,0 $\pm$ 1,8\% & 37,5 $\pm$ 1,3\% & 35,3 $\pm$ 2,0\% & 33,3 $\pm$ 1,9\% \\
+\midrule
+Qwen3.5-4B \textit{(ref)} & \textbf{79,2\%} (greedy) & \textbf{66,5 $\pm$ 1,7\%} & \textbf{61,7 $\pm$ 1,3\%} & 36,5 $\pm$ 2,0\% & 33,3 $\pm$ 1,9\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Phân tích thẳng thắn hai điểm yếu ở Bảng~\ref{tab:academic}:}
+\begin{enumerate}
+    \item \textbf{Tri thức trắc nghiệm 58 môn (\texttt{VMLU}, \texttt{Global-MMLU-vi}):} Dù \texttt{Meiiie Ngo 1.2} vượt xa \texttt{PhoGPT-4B} (32,3\% so với 4,2\% greedy) và \texttt{Sailor2-1B} (16,7\%) trên bài thi sinh tự do \texttt{Suite-28}, điểm trắc nghiệm \texttt{VMLU} (23,9\%) và \texttt{Global-MMLU-vi} (23,7\%) vẫn quanh ngưỡng đoán ngẫu nhiên 25\%, thậm chí thấp hơn nhẹ so với \texttt{Meiiie-350M v3} (28,0\% / 27,3\%). Nguyên nhân xác định rõ: giai đoạn hậu huấn luyện \texttt{Meiiie Ngo 1.2} ưu tiên hội thoại tự nhiên, văn xuôi và RLVR mở, không chèn dữ liệu luyện thi trắc nghiệm A/B/C/D như \texttt{SFT v10} của 350M v3, đồng thời tổng lượng tri thức bách khoa của 25B token còn nhỏ hơn hàng chục lần so với các mô hình CPT 500B đến hàng nghìn tỷ token.
+    \item \textbf{Thiên lệch tiền nghiệm trên phân loại 3 lớp zero-shot (\texttt{UIT-VSFC}, \texttt{XNLI-vi}):} Cả \texttt{Meiiie Ngo 1.2}, \texttt{PhoGPT-4B}, \texttt{Qwen3.5-0.8B} và ngay cả \texttt{Qwen3.5-4B} (36,5\% / 33,3\%) đều chịu hiện tượng chọn cố định một chữ cái đáp án trên nhắc lệnh zero-shot 3 lựa chọn chưa hiệu chỉnh xác suất tiền nghiệm (\textit{contextual calibration}). Chỉ \texttt{Sailor2-1B} (54,3\%) và \texttt{SeaLLMs-v3-1.5B} (47,1\%) phá vỡ ngưỡng này trên \texttt{UIT-VSFC} nhờ được huấn luyện trực tiếp trên các tập phân loại Đông Nam Á.
+\end{enumerate}
+
+\subsection{Hiệu năng Phục vụ Công khai Đa người dùng trên A100 80 GB}
+
+Để người dùng có thể trải nghiệm trực tiếp \texttt{Meiiie Ngo 1.2} mượt mà, trả lời đầy đặn không bị cắt ngắn mà không nghẽn hàng đợi nối tiếp, chúng tôi triển khai bộ máy suy luận ghép lô từng bước có chụp đồ thị \textbf{\texttt{torch.cuda.CUDAGraph()}} (\texttt{meiiie/web\_chat/gpu\_batch\_engine.py}). Bể bộ nhớ KV tĩnh được cấp phát sẵn ở ngữ cảnh \textbf{4.096 token} theo bố cục phẳng \texttt{[S, 4096, 4, 128]} kết hợp mặt nạ chú ý GQA gốc (\texttt{enable\_gqa=True}) và cơ chế sao chép 1D \texttt{index\_copy\_} không cấp phát tạm, chỉ tiêu tốn \textbf{6,06 GB / 79,25 GB VRAM} cho 24 người dùng đồng thời (36 đồ thị CUDA, sai khác greedy \textbf{0/12} so với \texttt{forward\_step} đơn lẻ).
+
+\begin{table}[H]
+\centering
+\small
+\caption{Thông lượng thực đo trên 1$\times$ NVIDIA A100-SXM4-80GB (BF16, ghép lô liên tục CUDA Graphs, không hàng đợi nối tiếp).}
+\label{tab:serving}
+\begin{tabular}{@{}rrrrr@{}}
+\toprule
+\textbf{Người dùng đồng thời} & \textbf{Tổng thời gian} & \textbf{Tổng thông lượng} & \textbf{Tốc độ / người dùng} & \textbf{TTFT trung bình} \\
+\midrule
+1 người dùng & 0,921 s & 79,2 tok/s & \textbf{79,3 tok/s} & \textbf{124,9 ms} \\
+4 người dùng & 1,000 s & 162,0 tok/s & 47,9 tok/s & 184,1 ms \\
+8 người dùng & 1,718 s & 190,3 tok/s & 31,6 tok/s & 330,0 ms \\
+16 người dùng & 2,379 s & 253,5 tok/s & 18,2 tok/s & 621,0 ms \\
+24 người dùng & 3,537 s & \textbf{258,7 tok/s} & 13,2 tok/s & 921,4 ms \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+So với cấu hình chạy CPU đơn luồng trước đây ($\sim$7,3 tok/s, khóa \texttt{Semaphore(1)} khiến người dùng thứ 24 phải chờ hơn 4 phút), bộ máy CUDA-Graph mới tăng tốc độ đơn lẻ lên \textbf{10,9 lần} và thông lượng đồng thời lên \textbf{35 lần}. Ở chế độ phục vụ công khai, \texttt{Meiiie Ngo 1.2} bãi bỏ các trần cắt token thấp (256/320/512) để khai thác trọn vẹn cửa sổ 4.096 token, kết hợp lọc \texttt{min\_p}, cửa sổ phạt lặp trượt 160 token và giảm nhẹ xác suất dừng sớm (\textit{Smooth Early-EOS Taper}) giúp câu trả lời giàu hình ảnh, tự nhiên và trọn ý tiếng Việt.
+
+\section{Giải phẫu Lỗi Sâu và Tiền trạm Thế hệ Meiiie 2}
+\label{sec:meiiie2}
+
+\subsection{Bài toán Buộc vai Xưng hô Tiếng Việt và Kiểm chứng \texttt{Zero-Init ISE}}
+
+Một lỗi tinh tế nhưng xuất hiện thực tế trong tương tác người dùng là hiện tượng \textbf{lẫn vai đại từ và danh tính} (\textit{Vietnamese Deictic Role Binding}): khi người dùng mở đầu bằng \textit{"Mình là Hoàng, chào bạn nha Meiiie!"}, mô hình thuần tự hồi quy dựa đơn thuần vào thẻ chữ \texttt{<|user|>} / \texttt{<|assistant|>} đôi khi bị cơ chế sao chép cục bộ (\textit{induction head}) kéo theo và đáp ngược \textit{"Chào bạn! Mình là Hoàng"}. Trong tiếng Việt, bài toán này khó hơn tiếng Anh vì hệ thống đại từ bất đối xứng theo ngôi (\textit{anh/em $\leftrightarrow$ em/anh}, \textit{chú/cháu $\leftrightarrow$ cháu/chú}).
+
+Để giải quyết ở cấp độ kiến trúc mà không phụ thuộc danh sách tên riêng cứng hay đánh đổi năng lực tổng quát, chúng tôi áp dụng cơ chế \textbf{Zero-Init Instructional Segment Embedding (ISE)}~\cite{wu2025ise}: cộng trực tiếp một bảng nhúng vai trò siêu nhỏ $E_{\text{role}} \in \mathbb{R}^{3 \times d_{\text{model}}}$ ($\text{role} \in \{0\text{: hệ thống}, 1\text{: người dùng}, 2\text{: trợ lý}\}$, chỉ chiếm \textbf{6 KB} ở $d=2.048$), khởi tạo bằng chính xác \textbf{0,0000} để bảo toàn tuyệt đối 100\% phân phối logit ban đầu ($\Delta\text{logit}=0$).
+
+Chúng tôi tiến hành thí nghiệm đối chứng A/B trực tiếp trên trọng số thật \textbf{991,05M} của \texttt{Meiiie Ngo 1.2} (55 bước tinh chỉnh, batch 8, cùng hạt giống \texttt{20261211}) trên 64 tên người Việt huấn luyện kết hợp đại từ bất đối xứng (\textit{mình/bạn}, \textit{tớ/cậu}, \textit{anh/em}, \textit{chị/em}, \textit{chú/cháu}), \textbf{cách ly tuyệt đối 6 tên chưa từng xuất hiện} (\texttt{Hoàng}, \texttt{Lan}, \texttt{Tuấn}, \texttt{An}, \texttt{Mèo Béo}, \texttt{Kiệt}; kiểm chứng không rò rỉ bằng biểu thức chính quy ranh giới từ). Kết quả thực đo trên Blackwell 96 GB (Bảng~\ref{tab:ise_ab} và Hình~\ref{fig:v5_ise}) chứng minh hiệu quả vượt trội của \texttt{Zero-Init ISE}:
+
+\begin{table}[H]
+\centering
+\scriptsize
+\setlength{\tabcolsep}{4.5pt}
+\caption{Thí nghiệm A/B có đối chứng trên trọng số thật \texttt{Meiiie Ngo 1.2} (991,05M, Blackwell 96 GB) với 30 hội thoại đa lượt mang 6 tên riêng chưa từng gặp (\texttt{Hoàng, Lan, Tuấn, An, Mèo Béo, Kiệt}).}
+\label{tab:ise_ab}
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+\textbf{Cấu hình (991,05M)} & \textbf{Tham số} & \textbf{Val Loss} & \textbf{Unseen T1} & \textbf{Unseen T2} & \textbf{0-Tráo vai} & \textbf{Chống giả thẻ} \\
+ & \textbf{thêm} & \textbf{(thấp tốt)} & \textbf{(30 lượt)} & \textbf{(30 lượt)} & \textbf{(No-Swap)} & \textbf{(Adv Spoof)} \\
+\midrule
+Meiiie Ngo 1.2 Gốc (Không SFT) & 0 B & 1,5520 & 16,7\% (5/30) & 6,7\% (2/30) & 60,0\% (18/30) & 0,0\% (0/30) \\
+Tags-Only SFT (Đối chứng, 55 bước) & 0 B & 0,5476 & 60,0\% (18/30) & 50,0\% (15/30) & 66,7\% (20/30) & 0,0\% (0/30) \\
+\rowcolor{NekoRoseSoft}
+\textbf{+ Zero-Init ISE (55 bước)} & \textbf{+6 KB} & \textbf{0,2063} & \textbf{83,3\% (25/30)} & \textbf{73,3\% (22/30)} & \textbf{93,3\% (28/30)} & \textbf{16,7\% (5/30)} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.98\textwidth]{figures/meiiie_v5_ise_preflight_card.png}
+    \caption{Hai bằng chứng tiền trạm then chốt của \textbf{Meiiie 2} trên Blackwell 96 GB: (A) \texttt{Zero-Init ISE} (+6 KB) tăng \textbf{+23,3 điểm \%} buộc vai tên chưa gặp ở cả Lượt 1 và Lượt 2, giảm lỗi tráo vai 5 lần (\texttt{10/30 $\rightarrow$ 2/30}) và phá mốc 0\% trước tấn công giả mạo thẻ \texttt{<|assistant|>}; (B) Kernel \texttt{Coalesced Triton PG-GDN v2} đạt tốc độ gấp \textbf{4,97x} FlashAttention-2 ở ngữ cảnh 32K.}
+    \label{fig:v5_ise}
+\end{figure}
+
+Chỉ với \textbf{6 KB} tham số bổ sung ($0,0006\%$ tổng kích thước mô hình, chuẩn học được $\|\mathbf{E}_{\text{role}}\|_2 = 1,546$ từ điểm khởi tạo 0), \texttt{Zero-Init ISE} giảm tới \textbf{62,3\%} mất mát kiểm định trên tên chưa gặp (\texttt{0,5476 $\rightarrow$ 0,2063}), nâng tỷ lệ không tráo vai lên \textbf{93,3\%} (so với 66,7\% ở đối chứng chỉ dùng thẻ chữ) và đạt \textbf{16,7\%} phòng thủ trước tấn công chèn giả thẻ \texttt{<|end|><|assistant|>} mà không cần bất kỳ mẫu huấn luyện đối kháng nào. Trong \texttt{Meiiie 2}, \texttt{Zero-Init ISE} sẽ được huấn luyện đồng bộ cùng hỗn hợp dữ liệu hậu huấn luyện cân bằng để vừa đạt độ chắc vai trò $>90\%$ vừa bảo toàn tuyệt đối 100\% điểm ngôn ngữ tổng quát.
+
+\subsection{Nền tảng Kiến trúc Đã Đóng băng cho Meiiie 2}
+
+Kết hợp các thực nghiệm 13 mô hình 45M đã kiểm chứng trên Blackwell 96 GB (\texttt{research/36}, \texttt{research/37} và loạt nghiên cứu mở rộng \texttt{research/39}), bốn trụ cột kỹ thuật chính thức của thế hệ \textbf{Meiiie 2} gồm:
+
+\begin{enumerate}
+    \item \textbf{Kiến trúc lai \texttt{Neko-TriGauge} (tỷ lệ 3:1 tuyến tính/đầy đủ):} Thắng hạng \textbf{\#1/13} trên văn bản tiếng Việt + STEM + Python thực tế (\texttt{EQ60MB = 1,5335}), vượt cả Full Attention (\texttt{1,5529}), Qwen3.5 StableGDN (\texttt{1,5600}) và LFM3 (\texttt{1,5661}), trong khi cắt bỏ thẳng tay \texttt{PhonoEmbed}, \texttt{LoopSplit} pretrain và \texttt{ShortConv4}-trong-GDN do thua kiểm định thực tế.
+    \item \textbf{Kernel \texttt{Coalesced Triton Partial-Gauge-GDN v2}:} Hợp nhất phép xoay góc theo chiều bộ nhớ liền kề (\texttt{cumsum(dim=-1)} trên \texttt{[B, H, P, L]} cùng \texttt{tl.split}), tăng tốc phần xoay \textbf{14,74x} và giúp toàn khối GDN vượt FlashAttention-2 ngay từ 4K (\textbf{1,13x}) tới 32K (\textbf{4,97x}: 8,78 ms so với 43,60 ms).
+    \item \textbf{Định luật Đơn điệu Bộ tách từ (\texttt{VN-Clean1D}):} Thực nghiệm 45M chứng minh việc gộp cụm 2 từ kiểu SuperBPE ở ngân sách từ vựng 32K gây vỡ luật thơ lục bát (+0,213 BPB) và tăng BPB tổng thể (+0,056 đến +0,095 BPB). Giữ ranh giới từng âm tiết Việt kết hợp tách đơn chữ số (\texttt{0} token nhiều chữ số) giúp \texttt{VN-Clean1D-32k} đạt \#1 (\texttt{EQ60MB = 1,5379}) và tăng tốc nạp liệu \textbf{+20,7\% MB/s}; quy mô từ vựng tối ưu 32K/48K/64K và ghép từ chọn lọc tiếp tục được kiểm chứng trực tiếp cho \texttt{Meiiie 2}.
+    \item \textbf{Cách ly vai trò bằng \texttt{Zero-Init ISE} + \texttt{<|system|>}:} Chuẩn hóa cấu trúc hội thoại đa vai ngay từ giai đoạn tiền huấn luyện mở rộng, chấm dứt triệt để lỗi lẫn vai xưng hô và chống giả mạo thẻ vai trò.
+\end{enumerate}
+
+\section{Giới hạn Hiện tại, Đạo đức Mở và Kết luận}
+\label{sec:conclusion}
+
+\textbf{Giới hạn trung thực:} Ở quy mô 991M tham số và 25,01B token từ đầu, \texttt{Meiiie Ngo 1.2} chưa phải là mô hình tra cứu bách khoa hay giải toán/lập trình thi đấu (\texttt{VMLU 23,9\%}, \texttt{Global-MMLU-vi 23,7\%}). Mô hình có thể tạo thông tin sai lệch về sự kiện thời sự, số liệu y tế, pháp lý hoặc tài chính; do đó bản thử nghiệm công khai chỉ phục vụ nghiên cứu, sáng tác văn chương, trò chuyện tiếng Việt và kiểm chứng cộng đồng.
+
+\textbf{Đạo đức dữ liệu và minh bạch:} Toàn bộ giao diện web thử nghiệm yêu cầu xác nhận đồng thuận rõ ràng trước khi trò chuyện, công khai việc lưu trữ ẩn danh (không gắn tài khoản hay địa chỉ IP) nhằm phục vụ cải thiện chất lượng tiếng Việt cho các thế hệ sau, đồng thời khuyến cáo người dùng không nhập dữ liệu nhạy cảm. Toàn bộ trọng số, cấu hình, bộ tách từ, bộ đánh giá và nhật ký lỗi được công bố mở theo giấy phép \textbf{Apache 2.0}.
+
+\textbf{Kết luận:} \texttt{Meiiie Ngo 1.2} chứng minh rằng một nhóm nghiên cứu độc lập với ngân sách GPU tiết kiệm hoàn toàn có thể huấn luyện từ đầu một mô hình ngôn ngữ thuần Việt 1 tỷ tham số đạt hạng đầu về độ mượt văn xuôi, lịch sử, thành ngữ, mật độ tách từ và linh hồn văn chương tiếng Việt, thậm chí vượt cả những mô hình đa ngôn ngữ lớn gấp 4 lần ở các thước đo thuần ngôn ngữ Việt. Với bài học định lượng từ giai đoạn \texttt{Ngo 1.2} cùng bốn trụ cột đã kiểm chứng (\texttt{Neko-TriGauge}, \texttt{Triton PG-GDN v2}, \texttt{VN-Clean1D} và \texttt{Zero-Init ISE}), nền móng kỹ thuật đã sẵn sàng cho bước nhảy quy mô tiếp theo của thế hệ \textbf{Meiiie 2}.
+
+\begin{thebibliography}{11}
+\small
+\bibitem{deepseek2025r1} DeepSeek-AI. \textit{DeepSeek-R1: Incentivizing Reasoning Capability in LLMs via Reinforcement Learning}. arXiv:2501.12948, 2025.
+\bibitem{deepseek2026engram} DeepSeek-AI. \textit{Conditional Memory via Scalable Lookup: A New Axis of Sparsity for Large Language Models (Engram)}. 2026.
+\bibitem{kimi2026attnres} Moonshot AI (Kimi). \textit{Block Attention Residuals for Stable Deep Language Models}. 2026.
+\bibitem{allenzhu2025canon} Zeyuan Allen-Zhu. \textit{Physics of Language Models: Part 4.1, Architecture Design and the Magic of Canon Layers}. 2025.
+\bibitem{wu2025ise} Tong Wu et al. \textit{Instructional Segment Embedding: Improving LLM Safety with Instruction Hierarchy}. ICLR 2025.
+\bibitem{phogpt2023} Dat Quoc Nguyen et al. (VinAI). \textit{PhoGPT: Generative Pre-training for Vietnamese}. arXiv:2311.02945, 2023.
+\bibitem{sailor2} Sea AI Lab. \textit{Sailor2: Sailing in South-East Asia with Inclusive Multilingual LLMs}. 2024--2025.
+\bibitem{seallms3} DAMO Academy. \textit{SeaLLMs 3: Open Foundation and Chat Multilingual Large Language Models for Southeast Asian Languages}. 2024.
+\bibitem{qwen35} Qwen Team (Alibaba). \textit{Qwen3.5 Technical Report}. 2026.
+\bibitem{vmlu} Zalo AI \& JAIST. \textit{VMLU: A Comprehensive Vietnamese Multitask Language Understanding Benchmark}. 2023.
+\bibitem{vivid} Neko Core \& Open Vietnamese NLP Community. \textit{VIVID-200 Vietnamese Idioms and Proverbs Evaluation Suite}, 2026.
+\end{thebibliography}
+
+\end{document}

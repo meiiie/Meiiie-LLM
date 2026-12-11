@@ -1,8 +1,8 @@
-"""One-command uploader for the Meiiie-1B v4 HuggingFace Hub release bundle.
+"""One-command uploader for the Meiiie Ngo 1.2 HuggingFace Hub release bundle.
 
 Usage:
     set HF_TOKEN=hf_...
-    py d:\Meiiie\publish\hf_model_card_1b_v4\upload_to_hf.py --repo-id hacamy123456/Meiiie-1B-v4
+    py d:\Meiiie\publish\hf_model_card_1b_v4\upload_to_hf.py --repo-id hacamy123456/Meiiie-Ngo-1.2
 """
 
 from __future__ import annotations
@@ -16,12 +16,12 @@ from huggingface_hub import HfApi
 
 BUNDLE_DIR = Path(__file__).resolve().parent
 DEFAULT_CKPT = BUNDLE_DIR.parents[1] / "runs" / "meiiie_1b_v4_final.pt"
-DEFAULT_PAPER = BUNDLE_DIR.parents[1] / "paper" / "meiiie_1b_v4_technical_report_vi.pdf"
+DEFAULT_PAPER = BUNDLE_DIR.parents[1] / "paper" / "meiiie_ngo_1_2_technical_report_vi.pdf"
 
 
 def main() -> None:
-    p = argparse.ArgumentParser(description="Upload Meiiie-1B v4 release bundle to HuggingFace Hub")
-    p.add_argument("--repo-id", default="hacamy123456/Meiiie-1B-v4")
+    p = argparse.ArgumentParser(description="Upload Meiiie Ngo 1.2 release bundle to HuggingFace Hub")
+    p.add_argument("--repo-id", default="hacamy123456/Meiiie-Ngo-1.2")
     p.add_argument("--checkpoint", type=Path, default=DEFAULT_CKPT)
     p.add_argument("--paper", type=Path, default=DEFAULT_PAPER)
     p.add_argument("--private", action="store_true")
@@ -41,17 +41,17 @@ def main() -> None:
         repo_id=args.repo_id,
         repo_type="model",
         ignore_patterns=["upload_to_hf.py", "__pycache__/*"],
-        commit_message="Upload Meiiie-1B v4 model card, config, VN-BPE-32k tokenizer, and benchmark assets",
+        commit_message="Upload Meiiie Ngo 1.2 model card, config, VN-BPE-32k tokenizer, and benchmark assets",
     )
 
     # 2. Upload Vietnamese technical report PDF if built
     if args.paper.exists():
         api.upload_file(
             path_or_fileobj=str(args.paper),
-            path_in_repo="meiiie_1b_v4_technical_report_vi.pdf",
+            path_in_repo="meiiie_ngo_1_2_technical_report_vi.pdf",
             repo_id=args.repo_id,
             repo_type="model",
-            commit_message="Upload Meiiie-1B v4 Vietnamese Technical Report PDF",
+            commit_message="Upload Meiiie Ngo 1.2 Vietnamese Technical Report PDF",
         )
 
     # 3. Upload BF16 champion weights (2.12 GB)
@@ -60,10 +60,10 @@ def main() -> None:
             raise SystemExit(f"Checkpoint not found: {args.checkpoint}")
         api.upload_file(
             path_or_fileobj=str(args.checkpoint),
-            path_in_repo="meiiie_1b_v4_final.pt",
+            path_in_repo="meiiie_ngo_1_2_bf16.pt",
             repo_id=args.repo_id,
             repo_type="model",
-            commit_message="Upload Meiiie-1B v4 BF16 champion checkpoint (CISPO v2b, 25B tokens from scratch)",
+            commit_message="Upload Meiiie Ngo 1.2 BF16 champion checkpoint (CISPO v2b, 25B tokens from scratch)",
         )
 
     print(f"Successfully published https://huggingface.co/{args.repo_id}")

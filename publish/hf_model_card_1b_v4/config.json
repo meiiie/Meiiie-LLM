@@ -30,7 +30,7 @@
     "MeiiieV2"
   ],
   "model_type": "meiiie_v2",
-  "release_name": "Meiiie-1B v4 (Neko Core)",
-  "checkpoint_file": "meiiie_1b_v4_final.pt",
+  "release_name": "Meiiie Ngo 1.2 (Neko Core)",
+  "checkpoint_file": "meiiie_ngo_1_2_bf16.pt",
   "dtype": "bfloat16"
 }

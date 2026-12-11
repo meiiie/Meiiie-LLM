@@ -95,8 +95,11 @@ class WritingModeSpec:
     description: str
     temperature: float
     top_p: float
+    min_p: float
     repetition_penalty: float
     max_new_tokens: int
+    eos_taper_steps: int = 0
+    eos_taper_penalty: float = 0.0
     raw_domain_tag: str | None = None   # None = multi-turn <|hoithoai|> chat
 
 
@@ -105,41 +108,53 @@ WRITING_MODES: dict[str, WritingModeSpec] = {
         id="chat",
         label="Trò chuyện",
         short_label="Trò chuyện",
-        description="Hỏi đáp tự nhiên, tâm sự, giải thích dễ hiểu hằng ngày.",
-        temperature=0.50,
-        top_p=0.90,
-        repetition_penalty=1.15,
-        max_new_tokens=160,
+        description="Hỏi đáp đậm chất tiếng Việt, sâu sắc, ấm áp và không bị cắt ngắn.",
+        temperature=0.66,
+        top_p=0.94,
+        min_p=0.06,
+        repetition_penalty=1.11,
+        max_new_tokens=1536,
+        eos_taper_steps=96,
+        eos_taper_penalty=2.6,
     ),
     "poem": WritingModeSpec(
         id="poem",
         label="Làm thơ lục bát",
         short_label="Thơ lục bát",
         description="Sáng tác và tự động kiểm tra niêm luật, vần điệu lục bát.",
-        temperature=0.65,
-        top_p=0.90,
-        repetition_penalty=1.12,
-        max_new_tokens=128,
+        temperature=0.68,
+        top_p=0.92,
+        min_p=0.05,
+        repetition_penalty=1.11,
+        max_new_tokens=1024,
+        eos_taper_steps=0,
+        eos_taper_penalty=0.0,
     ),
     "essay": WritingModeSpec(
         id="essay",
         label="Viết tản văn",
         short_label="Tản văn",
         description="Gợi cảm xúc, lời chúc, thư tay và đoạn văn giàu hình ảnh Việt.",
-        temperature=0.68,
-        top_p=0.92,
-        repetition_penalty=1.15,
-        max_new_tokens=192,
+        temperature=0.70,
+        top_p=0.94,
+        min_p=0.06,
+        repetition_penalty=1.11,
+        max_new_tokens=1792,
+        eos_taper_steps=128,
+        eos_taper_penalty=2.9,
     ),
     "continue": WritingModeSpec(
         id="continue",
         label="Viết tiếp đoạn văn",
         short_label="Viết tiếp",
         description="Viết nối tiếp trực tiếp từ câu mở đầu của bạn theo văn phong tản văn.",
-        temperature=0.70,
-        top_p=0.92,
-        repetition_penalty=1.15,
-        max_new_tokens=176,
+        temperature=0.72,
+        top_p=0.94,
+        min_p=0.06,
+        repetition_penalty=1.11,
+        max_new_tokens=1792,
+        eos_taper_steps=128,
+        eos_taper_penalty=2.9,
         raw_domain_tag="<|tanvan|>",
     ),
 }
@@ -388,7 +403,7 @@ def discover_models(
     else:
         models.append(spec_350m)
 
-    # Flagship Meiiie-1B v4 (25B tokens + SFT v12b + CISPO v2b, compact BF16)
+    # Flagship Meiiie Ngo 1.2 (25B tokens + SFT v12b + CISPO v2b, compact BF16)
     ckpt_1b_final = _first_existing(
         [
             runs / "meiiie_1b_v4_final.pt",
@@ -398,8 +413,8 @@ def discover_models(
     if ckpt_1b_final is not None:
         spec_1b_final = ModelSpec(
             id="meiiie-1b-v4",
-            name="Meiiie 1B v4 · 25B (CISPO v2b)",
-            short_name="Meiiie 1B v4",
+            name="Meiiie Ngo 1.2 · 25B (CISPO v2b)",
+            short_name="Meiiie Ngo 1.2",
             tier="free",
             tier_label="Chủ lực · 25B tok",
             tagline="Mô hình thuần Việt 991M tham số huấn luyện từ con số 0 qua 25 tỷ token + SFT v12b + CISPO v2b.",
@@ -625,7 +640,7 @@ class MeiiieChatEngine:
                     latest = m["content"].strip()
                     break
             return f"{mode.raw_domain_tag}{latest}"
-        budget = max(64, max_seq_len - max(16, min(max_new_tokens, 512)) - 4)
+        budget = max(128, max_seq_len - min(max(128, max_new_tokens), max(256, max_seq_len // 2)) - 4)
         trimmed = trim_messages_for_budget(messages, self.tok, max_prompt_tokens=budget)
         return format_messages_prompt(trimmed, add_generation_prompt=True)
 
@@ -637,6 +652,10 @@ class MeiiieChatEngine:
         temperature: float,
         top_p: float,
         repetition_penalty: float,
+        min_p: float = 0.0,
+        eos_taper_steps: int = 0,
+        eos_taper_penalty: float = 0.0,
+        stop_ids: Sequence[int] = (),
         prev_assistant_ids: Sequence[int] = (),
         banned_next_ids: Sequence[int] = (),
     ) -> int:
@@ -645,8 +664,18 @@ class MeiiieChatEngine:
             for tid in banned_next_ids:
                 if 0 <= int(tid) < scores.numel():
                     scores[int(tid)] = float("-inf")
+        if eos_taper_steps > 0 and eos_taper_penalty > 0.0 and stop_ids:
+            step = len(generated_ids)
+            if step < eos_taper_steps:
+                rem = 1.0 - (step / float(eos_taper_steps))
+                pen = eos_taper_penalty * rem
+                for tid in stop_ids:
+                    if 0 <= int(tid) < scores.numel():
+                        scores[int(tid)] -= pen
         if repetition_penalty != 1.0 and generated_ids:
-            seen = torch.tensor(sorted(set(generated_ids)), dtype=torch.long, device=scores.device)
+            # Sliding window (160 tokens) prevents looping without starving long rich essays
+            recent_ids = generated_ids[-160:]
+            seen = torch.tensor(sorted(set(recent_ids)), dtype=torch.long, device=scores.device)
             vals = scores[seen]
             scores[seen] = torch.where(vals > 0, vals / repetition_penalty, vals * repetition_penalty)
         # Anti-echo-lock guard: if current reply matches the exact start of the previous
@@ -662,14 +691,21 @@ class MeiiieChatEngine:
         if temperature <= 0.0:
             return int(torch.argmax(scores).item())
         scaled = scores / temperature
-        if 0.0 < top_p < 1.0:
+        if 0.0 < top_p < 1.0 or min_p > 0.0:
             # Top-k pre-filter avoids sorting all 32,768 vocab logits on CPU every token (~250x faster).
-            k = min(128, int(scaled.numel()))
+            k = min(160, int(scaled.numel()))
             top_vals, top_idx = torch.topk(scaled, k=k, largest=True, sorted=True)
             sorted_probs = F.softmax(top_vals, dim=-1)
-            cum = torch.cumsum(sorted_probs, dim=-1)
-            remove = (cum - sorted_probs) > top_p
-            sorted_probs = sorted_probs.masked_fill(remove, 0.0)
+            if min_p > 0.0:
+                thresh = sorted_probs[0] * min_p
+                keep_minp = sorted_probs >= thresh
+                keep_minp[0] = True
+                sorted_probs = sorted_probs.masked_fill(~keep_minp, 0.0)
+            if 0.0 < top_p < 1.0:
+                cum = torch.cumsum(sorted_probs, dim=-1)
+                remove = (cum - sorted_probs) > top_p
+                remove[0] = False
+                sorted_probs = sorted_probs.masked_fill(remove, 0.0)
             total = sorted_probs.sum()
             if total > 0:
                 sorted_probs = sorted_probs / total
@@ -739,7 +775,12 @@ class MeiiieChatEngine:
         model = loaded.model
         model_device = next(model.parameters(), torch.empty(0)).device
 
-        limit = mode.max_new_tokens if max_new_tokens is None else max(16, min(int(max_new_tokens), 512))
+        ctx_ceiling = max(256, int(model.cfg.max_seq_len) - 16)
+        limit = (
+            min(mode.max_new_tokens, ctx_ceiling)
+            if max_new_tokens is None
+            else max(16, min(int(max_new_tokens), ctx_ceiling))
+        )
         if spec.id == "meiiie-1b-v4-beta":
             user_msgs = [str(m.get("content") or "").strip() for m in messages if m.get("role") == "user"]
             raw_u = user_msgs[-1] if user_msgs else ""
@@ -851,15 +892,22 @@ class MeiiieChatEngine:
                     step_logits = model(ctx, respect_doc_boundaries=False, last_token_only=True)["logits"]
 
                 banned_ids: tuple[int, ...] = ()
-                if mode.raw_domain_tag is None and step < 18 and generated_ids and self._self_name_starter_ids:
-                    if _SELF_GREETING_VOCATIVE_RE.search(self.tok.decode(generated_ids)):
+                if mode.raw_domain_tag is None and self._self_name_starter_ids:
+                    if step == 0:
                         banned_ids = self._self_name_starter_ids
+                    elif step < 18 and generated_ids:
+                        if _SELF_GREETING_VOCATIVE_RE.search(self.tok.decode(generated_ids)):
+                            banned_ids = self._self_name_starter_ids
                 next_id = self._sample_next_token(
                     step_logits,
                     generated_ids=generated_ids,
                     temperature=mode.temperature,
                     top_p=mode.top_p,
                     repetition_penalty=mode.repetition_penalty,
+                    min_p=mode.min_p,
+                    eos_taper_steps=mode.eos_taper_steps,
+                    eos_taper_penalty=mode.eos_taper_penalty,
+                    stop_ids=tuple(self.stop_ids),
                     prev_assistant_ids=prev_assistant_ids,
                     banned_next_ids=banned_ids,
                 )

@@ -42,7 +42,7 @@ def create_gpu_app(
     *,
     auth_token: str = "",
     model_id: str = "meiiie-1b-v4",
-    model_name: str = "Meiiie 1B v4 · A100 GPU",
+    model_name: str = "Meiiie Ngo 1.2 · A100 GPU",
     consent_log_path: Path | None = None,
     aurora_dir: Path | None = None,
 ) -> Starlette:
@@ -100,7 +100,7 @@ def create_gpu_app(
         idx = ui_dir / "index.html"
         if idx.exists():
             return FileResponse(idx, media_type="text/html; charset=utf-8")
-        return JSONResponse({"ok": True, "model_id": model_id, "message": "Meiiie-1B v4 A100 GPU Server"})
+        return JSONResponse({"ok": True, "model_id": model_id, "message": "Meiiie Ngo 1.2 A100 GPU Server"})
 
     async def icon_svg(_: Request) -> Response:
         p = ui_dir / "icon.svg"
@@ -129,11 +129,11 @@ def create_gpu_app(
                 "models": [
                     {
                         "id": model_id,
-                        "name": "Meiiie 1B v4 · Neko Core",
-                        "short_name": "Meiiie 1B v4",
+                        "name": "Meiiie Ngo 1.2 · Neko Core",
+                        "short_name": "Meiiie Ngo 1.2",
                         "tier": "free",
                         "tier_label": "Mới nhất · 25B tok",
-                        "tagline": "Mô hình thuần Việt 991M tham số huấn luyện từ đầu (25 tỷ token · CISPO v2b), chạy trên A100 80 GB CUDA Graphs không hàng đợi.",
+                        "tagline": "Mô hình thuần Việt 991M tham số huấn luyện từ đầu (25 tỷ token · CISPO v2b), chạy trên A100 80 GB CUDA Graphs, trả lời sâu rộng không giới hạn độ dài.",
                         "params_label": "991M · BF16",
                         "speed_label": "A100 GPU Batched",
                         "available": True,
@@ -183,7 +183,7 @@ def create_gpu_app(
                 role = "assistant"
             content = str(item.get("content") or "").strip()
             if role in {"user", "assistant"} and content:
-                history.append({"role": role, "content": content[:2400]})
+                history.append({"role": role, "content": content[:8000]})
         if not history or history[-1]["role"] != "user":
             return JSONResponse({"error": "No valid user message"}, status_code=400)
 
@@ -192,9 +192,10 @@ def create_gpu_app(
             mode_id = "chat"
         mode_spec = WRITING_MODES[mode_id]
         req_max = body.get("max_new_tokens")
+        cache_cap = max(512, int(engine.max_cache_len) - 64)
         max_new_tokens = min(
             int(req_max) if req_max is not None else mode_spec.max_new_tokens,
-            320,
+            cache_cap,
         )
         consent_training = bool(body.get("consent_training", False))
 
@@ -322,13 +323,13 @@ def create_gpu_app(
 
 
 def main() -> None:
-    p = argparse.ArgumentParser(description="Meiiie-1B v4 Continuous-Batching GPU Server + Web UI")
+    p = argparse.ArgumentParser(description="Meiiie Ngo 1.2 Continuous-Batching GPU Server + Web UI")
     p.add_argument("--checkpoint", type=str, required=True)
     p.add_argument("--tokenizer", type=str, default=str(DEFAULT_TOKENIZER))
     p.add_argument("--host", type=str, default="127.0.0.1")
     p.add_argument("--port", type=int, default=8780)
     p.add_argument("--max-slots", type=int, default=24)
-    p.add_argument("--max-cache-len", type=int, default=2048)
+    p.add_argument("--max-cache-len", type=int, default=4096)
     p.add_argument("--no-compile", action="store_true")
     p.add_argument("--compile-mode", type=str, default="reduce-overhead")
     p.add_argument("--auth-token", type=str, default=os.environ.get("MEIIIE_GPU_BACKEND_TOKEN", ""))
@@ -345,7 +346,8 @@ def main() -> None:
         use_cuda_graphs=not args.no_compile,
     )
     if args.warmup:
-        engine.warmup(batch_sizes=(1, 2, 4, 8, 16, 24), kv_windows=(128, 256, 512))
+        windows = tuple(w for w in (128, 256, 512, 1024, 2048, args.max_cache_len) if w <= args.max_cache_len)
+        engine.warmup(batch_sizes=(1, 2, 4, 8, 16, 24), kv_windows=windows)
     print(f"[Meiiie GPU Server] Loaded in {time.perf_counter()-t0:.1f}s: {engine.health_snapshot()}", flush=True)
     app = create_gpu_app(engine, auth_token=args.auth_token)
     uvicorn.run(app, host=args.host, port=args.port, log_level="info", access_log=False)
