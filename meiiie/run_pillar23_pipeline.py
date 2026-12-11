@@ -390,6 +390,14 @@ def run_pillar23_pipeline(
     t0 = time.perf_counter()
     if device.type == "cuda":
         torch.set_float32_matmul_precision("high")
+    # Fail fast before spending hours in SFT/SimPO if CISPO's required naturalness gate model is missing
+    if cispo_steps > 0:
+        from meiiie.vn_naturalness_gate import MODEL as _NAT_GATE_MODEL
+
+        if not _NAT_GATE_MODEL.is_file():
+            raise FileNotFoundError(
+                f"CISPO requires {_NAT_GATE_MODEL} (not in git); copy it before launching Pillar 2/3."
+            )
     out_dir.mkdir(parents=True, exist_ok=True)
     tok = Tokenizer.from_file(str(tokenizer_path))
 
