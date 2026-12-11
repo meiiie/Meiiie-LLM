@@ -13,7 +13,7 @@
     "enabled": true
   },
   "vars": {
-    "MAINTENANCE_MODE": "false",
+    "MAINTENANCE_MODE": "true",
     "COLAB_GPU_URL": "https://neutral-early-interpreted-sullivan.trycloudflare.com"
   },
   "assets": {
