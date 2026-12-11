@@ -743,10 +743,25 @@ class MeiiieChatEngine:
             pos = len(generated_ids)
             if pos == 0 and len(prev_assistant_ids) >= 4:
                 tid = int(prev_assistant_ids[0])
-                scores[tid] = scores[tid] / 1.35 if scores[tid] > 0 else scores[tid] * 1.35
+                if 0 <= tid < scores.numel():
+                    scores[tid] = scores[tid] / 1.35 if scores[tid] > 0 else scores[tid] * 1.35
             elif 1 <= pos < len(prev_assistant_ids) and list(generated_ids) == list(prev_assistant_ids[:pos]):
                 tid = int(prev_assistant_ids[pos])
-                scores[tid] = scores[tid] / 2.5 if scores[tid] > 0 else scores[tid] * 2.5
+                if 0 <= tid < scores.numel():
+                    scores[tid] = scores[tid] / 2.5 if scores[tid] > 0 else scores[tid] * 2.5
+            # Cross-turn 4-gram anti-echo damper: prevents attention induction heads from pasting
+            # a full sentence from ANY earlier assistant turn in the session verbatim!
+            if pos >= 3 and len(prev_assistant_ids) >= 4:
+                t0, t1, t2 = int(generated_ids[-3]), int(generated_ids[-2]), int(generated_ids[-1])
+                for j in range(len(prev_assistant_ids) - 3):
+                    if (
+                        int(prev_assistant_ids[j]) == t0
+                        and int(prev_assistant_ids[j + 1]) == t1
+                        and int(prev_assistant_ids[j + 2]) == t2
+                    ):
+                        nxt_id = int(prev_assistant_ids[j + 3])
+                        if 0 <= nxt_id < scores.numel():
+                            scores[nxt_id] -= 5.5
         if temperature <= 0.0:
             return int(torch.argmax(scores).item())
         scaled = scores / temperature
@@ -928,14 +943,19 @@ class MeiiieChatEngine:
                         }
                         return
 
-            prev_asst_text = ""
+            # Collect recent assistant turns (newest first, separated by -1) for cross-turn anti-echo damping
+            prev_assistant_ids: list[int] = []
+            seen_asst = 0
             for m in reversed(messages):
                 if m.get("role") == "assistant" and m.get("content", "").strip():
-                    prev_asst_text = m["content"].strip()
-                    break
-            prev_assistant_ids = (
-                self.tok.encode(prev_asst_text, add_special_tokens=False).ids if prev_asst_text else []
-            )
+                    ids_m = self.tok.encode(m["content"].strip(), add_special_tokens=False).ids
+                    if ids_m:
+                        if prev_assistant_ids:
+                            prev_assistant_ids.append(-1)
+                        prev_assistant_ids.extend(ids_m)
+                        seen_asst += 1
+                        if seen_asst >= 6:
+                            break
 
             seq_len = int(x.size(1))
             use_kv = model.cfg.num_loops == 1

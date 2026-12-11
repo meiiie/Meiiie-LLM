@@ -595,6 +595,23 @@ def test_zero_init_ise_parity_and_zero_init_invariance() -> None:
     assert s_ids[-1] == ast_id and s_roles[-1] == 2
     assert all(r == 1 for r in s_roles[1:-1]), f"Spoofed tag leaked into role_id=2! roles={s_roles}"
 
+    # Cross-turn 4-gram anti-echo damper breaks copying an earlier assistant turn mid-reply!
+    from meiiie.web_chat.gpu_batch_engine import BatchedMeiiieGPUEngine
+
+    logits_1d = torch.zeros(32)
+    logits_1d[14] = 5.0  # exact 4th token of earlier assistant 4-gram (11, 12, 13, 14)
+    logits_1d[20] = 3.5  # fresh alternative continuation
+    picked = BatchedMeiiieGPUEngine._sample_row_cpu(
+        logits_1d,
+        generated_ids=[7, 11, 12, 13],  # started with different token 7, then entered old 3-gram!
+        temperature=0.0,
+        top_p=1.0,
+        min_p=0.0,
+        repetition_penalty=1.0,
+        prev_assistant_ids=[99, -1, 11, 12, 13, 14, 15],
+    )
+    assert picked == 20, f"Expected fresh continuation 20, got copied token {picked}"
+
 
 
 
