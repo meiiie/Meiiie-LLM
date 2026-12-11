@@ -20,6 +20,7 @@
   "attnres_block_size": 4,
   "use_value_residual": true,
   "use_qk_norm": true,
+  "use_role_embed": true,
   "fused_projections": true,
   "mlp_type": "swiglu",
   "num_loops": 1,
@@ -30,7 +31,7 @@
     "MeiiieV2"
   ],
   "model_type": "meiiie_v2",
-  "release_name": "Meiiie Ngo 1.2 (Neko Core)",
+  "release_name": "Meiiie Ngo 1.2 (Neko Core · SFT v14.4 + Zero-Init ISE)",
   "checkpoint_file": "meiiie_ngo_1_2_bf16.pt",
   "dtype": "bfloat16"
 }

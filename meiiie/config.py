@@ -32,6 +32,7 @@ class MeiiieConfig:
     attnres_block_size: int = 4
     use_value_residual: bool = True
     use_qk_norm: bool = True
+    use_role_embed: bool = False  # Zero-Init Instructional Segment Embedding (ISE, +6 KB at d=2048)
     fused_projections: bool = False  # Fuse Q+K+V and Gate+Up into 2 wide GEMMs (-43% matmul launches)
     mlp_type: str = "swiglu"  # "swiglu" or "relu2"
     num_loops: int = 1        # >=2 activates looped middle stack (Ouro / GLM-5.4 style)

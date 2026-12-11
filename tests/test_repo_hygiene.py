@@ -117,3 +117,30 @@ def test_core_modules_pass_ruff_lint() -> None:
     if proc.returncode != 0 and "No module named ruff" in proc.stderr:
         return
     assert proc.returncode == 0, f"Ruff lint failed:\n{proc.stdout}\n{proc.stderr}"
+
+
+def test_sft_v14_zero_template_poison_and_no_heldout_ise_leak() -> None:
+    """Lock out poisoned synthetic multi-turn templates and held-out ISE names permanently."""
+    from meiiie.build_sft_v14_soul import (
+        BANNED_ASSISTANT_SUBSTRINGS,
+        BANNED_SOURCES,
+        GOLD_COMMONSENSE_RIDDLES,
+        GOLD_MULTITURN_CONVERSATIONS,
+        HELD_OUT_NAME_RE,
+        build_ise_role_binding_rows,
+    )
+
+    assert "vn_multiturn_natural_synth_v81" in BANNED_SOURCES
+    ise_rows = build_ise_role_binding_rows()
+    assert sum(1 for r in ise_rows if r["source"] == "sft_v14_ise_role_binding") == 64
+    for r in ise_rows:
+        joined = " ".join(m["content"] for m in r["messages"])
+        assert not HELD_OUT_NAME_RE.search(joined), f"Held-out ISE name leaked: {joined[:120]}"
+
+    for conv in (*GOLD_MULTITURN_CONVERSATIONS, *GOLD_COMMONSENSE_RIDDLES):
+        for m in conv:
+            if m["role"] == "assistant":
+                cl = m["content"].lower()
+                for bad in BANNED_ASSISTANT_SUBSTRINGS:
+                    assert bad not in cl, f"Banned template leaked in gold SFT v14: {bad}"
+

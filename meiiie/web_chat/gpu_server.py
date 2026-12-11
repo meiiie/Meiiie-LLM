@@ -133,7 +133,7 @@ def create_gpu_app(
                         "short_name": "Meiiie Ngo 1.2",
                         "tier": "free",
                         "tier_label": "Mới nhất · 25B tok",
-                        "tagline": "Mô hình thuần Việt 991M tham số huấn luyện từ đầu (25 tỷ token · CISPO v2b), chạy trên A100 80 GB CUDA Graphs, trả lời sâu rộng không giới hạn độ dài.",
+                        "tagline": "Mô hình thuần Việt 991M tham số huấn luyện từ đầu (25 tỷ token · SFT v14.4 Hồn Đời Việt + Zero-Init ISE), chạy trên A100 80 GB CUDA Graphs, trò chuyện tự nhiên 0 câu rập khuôn.",
                         "params_label": "991M · BF16",
                         "speed_label": "A100 GPU Batched",
                         "available": True,

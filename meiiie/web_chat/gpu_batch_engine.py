@@ -22,7 +22,13 @@ import torch
 import torch.nn.functional as F
 from tokenizers import Tokenizer
 
-from meiiie.chat_format import format_messages_prompt, get_stop_token_ids, trim_messages_for_budget
+from meiiie.chat_format import (
+    compute_role_ids,
+    encode_messages_with_roles,
+    format_messages_prompt,
+    get_stop_token_ids,
+    trim_messages_for_budget,
+)
 from meiiie.config import MeiiieConfig
 from meiiie.eval_suite_v2 import DEFAULT_TOKENIZER
 from meiiie.model import MeiiieV2
@@ -242,6 +248,9 @@ class BatchedMeiiieGPUEngine:
         m = self.model
         B = slot_ids.size(0)
         h = m.embed(token_ids)  # [B, 1, D]
+        if m.role_embed is not None:
+            # Assistant decode tokens always carry role=2 (constant inside CUDA Graph, zero extra inputs!)
+            h = h + m.role_embed.weight[2].to(h.dtype).view(1, 1, -1)
 
         if m.smear is not None and self.prev_embed_pool is not None:
             prev_emb = self.prev_embed_pool.index_select(0, slot_ids)
@@ -637,11 +646,21 @@ class BatchedMeiiieGPUEngine:
 
         mode = WRITING_MODES.get(req.mode_id, WRITING_MODES["chat"])
         # No artificial low output cap: allow generating cleanly up to the full remaining KV cache!
-        prompt_text = self.build_prompt(req.messages, mode.id, min(mode.max_new_tokens, self.max_cache_len // 2))
-        prompt_ids = self.tok.encode(prompt_text, add_special_tokens=False).ids or [self.eos_id]
+        prompt_role_list: list[int] | None = None
+        if mode.raw_domain_tag is None:
+            budget = max(128, self.max_cache_len - min(mode.max_new_tokens, self.max_cache_len // 2) - 32)
+            trimmed = trim_messages_for_budget(req.messages, self.tok, max_prompt_tokens=budget)
+            prompt_ids, prompt_role_list = encode_messages_with_roles(self.tok, trimmed, add_generation_prompt=True)
+            if not prompt_ids:
+                prompt_ids, prompt_role_list = [self.eos_id], [1]
+        else:
+            prompt_text = self.build_prompt(req.messages, mode.id, min(mode.max_new_tokens, self.max_cache_len // 2))
+            prompt_ids = self.tok.encode(prompt_text, add_special_tokens=False).ids or [self.eos_id]
         max_prompt = max(64, self.max_cache_len - 256)
         if len(prompt_ids) > max_prompt:
             prompt_ids = prompt_ids[-max_prompt:]
+            if prompt_role_list is not None:
+                prompt_role_list = prompt_role_list[-max_prompt:]
         prompt_len = len(prompt_ids)
         remaining_ctx = max(64, self.max_cache_len - prompt_len - 4)
         requested = mode.max_new_tokens if req.max_new_tokens is None else max(16, int(req.max_new_tokens))
@@ -655,9 +674,18 @@ class BatchedMeiiieGPUEngine:
         prev_asst_ids = self.tok.encode(prev_asst_text, add_special_tokens=False).ids if prev_asst_text else []
 
         x = torch.tensor([prompt_ids], dtype=torch.long, device=self.device)
+        r_ids = (
+            torch.tensor(
+                [prompt_role_list if prompt_role_list is not None else compute_role_ids(prompt_ids, self.tok)],
+                dtype=torch.long,
+                device=self.device,
+            )
+            if self.model.role_embed is not None
+            else None
+        )
         with torch.inference_mode():
             logits, past_kv = self.model.forward_step(
-                x, past_kv=None, respect_doc_boundaries=False, last_token_only=True
+                x, past_kv=None, role_ids=r_ids, respect_doc_boundaries=False, last_token_only=True
             )
             logits_cpu = logits[0, -1, :].float().cpu()
 

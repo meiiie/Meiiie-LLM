@@ -18,6 +18,8 @@ import torch.nn.functional as F
 from tokenizers import Tokenizer
 
 from meiiie.chat_format import (
+    compute_role_ids,
+    encode_messages_with_roles,
     format_messages_prompt,
     get_stop_token_ids,
     trim_messages_for_budget,
@@ -838,15 +840,26 @@ class MeiiieChatEngine:
             if max_new_tokens is None
             else max(16, min(int(max_new_tokens), ctx_ceiling))
         )
+        prompt_role_list: list[int] | None = None
         if spec.id == "meiiie-1b-v4-beta":
             user_msgs = [str(m.get("content") or "").strip() for m in messages if m.get("role") == "user"]
             raw_u = user_msgs[-1] if user_msgs else ""
             prompt_text = f"<|tanvan|>{raw_u}" if mode.id in {"essay", "continue"} else raw_u
+            prompt_ids = self.tok.encode(prompt_text, add_special_tokens=False).ids or [self.eos_id]
+        elif mode.raw_domain_tag is None:
+            budget = max(128, model.cfg.max_seq_len - min(max(128, limit), max(256, model.cfg.max_seq_len // 2)) - 4)
+            trimmed = trim_messages_for_budget(messages, self.tok, max_prompt_tokens=budget)
+            prompt_ids, prompt_role_list = encode_messages_with_roles(self.tok, trimmed, add_generation_prompt=True)
+            if not prompt_ids:
+                prompt_ids, prompt_role_list = [self.eos_id], [1]
         else:
             prompt_text = self.build_prompt(messages, mode.id, model.cfg.max_seq_len, limit)
-        prompt_ids = self.tok.encode(prompt_text, add_special_tokens=False).ids or [self.eos_id]
+            prompt_ids = self.tok.encode(prompt_text, add_special_tokens=False).ids or [self.eos_id]
         if len(prompt_ids) >= model.cfg.max_seq_len:
-            prompt_ids = prompt_ids[-(model.cfg.max_seq_len - 16) :]
+            keep = model.cfg.max_seq_len - 16
+            prompt_ids = prompt_ids[-keep:]
+            if prompt_role_list is not None:
+                prompt_role_list = prompt_role_list[-keep:]
         prompt_tokens = len(prompt_ids)
 
         generated_ids: list[int] = []
@@ -927,6 +940,21 @@ class MeiiieChatEngine:
             seq_len = int(x.size(1))
             use_kv = model.cfg.num_loops == 1
             seq = x if not use_kv else None
+            use_ise = model.role_embed is not None
+            prompt_role_ids = (
+                torch.tensor(
+                    [prompt_role_list if prompt_role_list is not None else compute_role_ids(prompt_ids, self.tok)],
+                    dtype=torch.long,
+                    device=model_device,
+                )
+                if use_ise
+                else None
+            )
+            step_role_id = (
+                torch.full((1, 1), 2 if mode.raw_domain_tag is None else 1, dtype=torch.long, device=model_device)
+                if use_ise
+                else None
+            )
             next_buf = torch.empty((1, 1), dtype=torch.long, device=model_device)
             for step in range(limit):
                 if cancel_event is not None and cancel_event.is_set():
@@ -938,15 +966,21 @@ class MeiiieChatEngine:
                         step_logits = logits
                     else:
                         chunk = x if past_kv is None else next_buf
+                        r_chunk = prompt_role_ids if past_kv is None else step_role_id
                         step_logits, past_kv = model.forward_step(
-                            chunk, past_kv, respect_doc_boundaries=False, last_token_only=True
+                            chunk, past_kv, role_ids=r_chunk, respect_doc_boundaries=False, last_token_only=True
                         )
                 else:
                     if seq is None:
                         seq = torch.tensor([prompt_ids + generated_ids], dtype=torch.long, device=model_device)
                     past_kv = None
                     ctx = seq[:, -model.cfg.max_seq_len :]
-                    step_logits = model(ctx, respect_doc_boundaries=False, last_token_only=True)["logits"]
+                    r_ctx = (
+                        torch.tensor([compute_role_ids(ctx[0].tolist(), self.tok)], dtype=torch.long, device=model_device)
+                        if use_ise
+                        else None
+                    )
+                    step_logits = model(ctx, role_ids=r_ctx, respect_doc_boundaries=False, last_token_only=True)["logits"]
 
                 banned_ids: tuple[int, ...] = ()
                 if mode.raw_domain_tag is None and self._self_name_starter_ids:

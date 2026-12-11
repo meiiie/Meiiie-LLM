@@ -40,13 +40,14 @@ tags:
 
 ## 1. Introduction
 
-We release **Meiiie Ngo 1.2** (internal architecture tag `Meiiie-1B v4 · CISPO v2b`), a **991,053,824-parameter** dense decoder-only language model trained **100% from random initialization** on **25.01 billion tokens** for authentic Vietnamese prose, idioms, cultural nuance, literary rhythm, and natural Vietnamese dialogue. No pretrained foreign base checkpoint, external teacher logits, or continued-pretraining shortcut was used.
+We release **Meiiie Ngo 1.2** (internal architecture tag `Meiiie-1B v4 · SFT v14.4 Hồn Đời Việt + Structural Zero-Init ISE`), a **991,059,968-parameter** dense decoder-only language model trained **100% from random initialization** on **25.01 billion tokens** for authentic Vietnamese prose, idioms, cultural nuance, literary rhythm, and natural zero-template Vietnamese dialogue. No pretrained foreign base checkpoint, external teacher logits, or continued-pretraining shortcut was used.
 
 Meiiie Ngo 1.2 is built under Neko Core's **Frugal SOTA & Radical Honesty** discipline:
-- **Pure-Vietnamese language craft:** On identical BF16 evaluation on RTX PRO 6000 Blackwell (96 GB), Meiiie Ngo 1.2 achieves **`#1/7` Unseen Vietnamese Literary Prose BPB (`0.704`)**, **`#1/7` Vietnamese History BPB (`0.426`)**, **beats `Qwen3.5-4B` (4.2x larger, multi-trillion tokens) on Unseen Vietnamese News (`0.702` vs `0.729`) and Vietnamese Literary Soul (`83.3%` vs `50.0%`)**, and matches `Qwen3.5-4B` within `0.001 BPB` on Unseen Combined Vietnamese Wiki + News (`0.718` vs `0.717`).
+- **Pure-Vietnamese language craft:** On identical BF16 evaluation on RTX PRO 6000 Blackwell (96 GB), Meiiie Ngo 1.2 achieves **`#1/7` Unseen Vietnamese Literary Prose BPB (`0.704`)**, **`#1/7` Vietnamese History BPB (`0.426`)**, **beats `Qwen3.5-4B` (4.2x larger, multi-trillion tokens) on Unseen Vietnamese News (`0.702` vs `0.729`) and Vietnamese Literary Soul (`100.0% (6/6)` after `SFT v14.4` vs `50.0%`)**, and matches `Qwen3.5-4B` within `0.001 BPB` on Unseen Combined Vietnamese Wiki + News (`0.718` vs `0.717`).
+- **Zero-Template Multi-Turn Vietnamese Dialogue + Structural `Zero-Init ISE` (`+6 KB`):** `SFT v14.4` purges 100% of legacy synthetic boilerplate (`max_exact_reply_repeat = 2`, down from `221x`), adds 864 rich multi-turn conversations and structural message-boundary `Zero-Init ISE` (`nn.Embedding(3, 2048)`), lifting `VN Literary Soul` to **`100.0% (6/6)`**, cutting boilerplate/echo/punctuation-spam hits to **`0/11`**, raising unseen-name role binding to **`77.8% T1` / `94.4% NoSwap`** on strictly held-out names (`Hoàng, Lan, Tuấn, An, Mèo Béo, Kiệt`), and lifting average live multi-turn response richness by **`+73%` (`22.8 -> 39.5` tok)**.
 - **Tied #1 Vietnamese tokenizer density:** Custom `VN-BPE-32768-v2` encodes Vietnamese text at **`5.15 bytes/token` (`194.2 tok/1KB`)**, cutting sequence length and inference cost by `14.5%` versus `Sailor2-1B` / `SeaLLMs-v3-1.5B` (`4.50 B/tok`).
-- **Rich, full-length Vietnamese decoding:** Deployed live at [meiiie.holilihu.online](https://meiiie.holilihu.online) on A100 80 GB with 4,096-token KV cache, zero artificial low token caps, `min_p` filtering, sliding-window repetition penalty, and Smooth Early-EOS Taper for natural multi-paragraph Vietnamese responses.
-- **Full transparency on weaknesses:** We publish exact confidence intervals (`±SE`) across all 7 models, including academic MCQA benchmarks (`VMLU 23.9%`, `Global-MMLU-vi 23.7%`), zero-shot sentiment/NLI prior biases (`UIT-VSFC`, `XNLI-vi`), and Vietnamese deictic role-binding failure modes that directly motivate **Meiiie 2 (`Neko-TriGauge` + `Zero-Init ISE`)**.
+- **Rich, full-length Vietnamese decoding:** Deployed live at [meiiie.holilihu.online](https://meiiie.holilihu.online) on A100 80 GB with 4,096-token KV cache, zero artificial low token caps, `min_p` filtering, sliding-window repetition penalty, Content-Gated Early-EOS Taper, and CUDA-Graph-native `Zero-Init ISE`.
+- **Full transparency on weaknesses:** We publish exact confidence intervals (`±SE`) across all 7 models, including academic MCQA benchmarks (`VMLU 23.9%`, `Global-MMLU-vi 23.7%`), zero-shot sentiment/NLI prior biases (`UIT-VSFC`, `XNLI-vi`), and remaining 1B-scale physical commonsense / adversarial spoof boundaries that directly motivate **Meiiie 2 (`Neko-DiffTriGauge` + `VN-Clean1D-32k` + native day-1 `Zero-Init ISE`)**.
 
 ---
 
@@ -62,7 +63,7 @@ Meiiie Ngo 1.2 is built under Neko Core's **Frugal SOTA & Radical Honesty** disc
 | **Lexical Memory** | `Engram-65,536` (`dim = 128`) | **`Engram-65,536` (`dim = 128`, O(1) bigram hash)** |
 | **Tokenizer** | `VN-BPE-32768-v2` (`5.15 B/tok`) | **`VN-BPE-32768-v2` (`32,768` vocab, `5.15 B/tok`)** |
 | **Pretraining Budget** | `5.46B` tokens (from scratch) | **`25.01B` tokens (`95,367` steps, Elastic MuLoCo + `NorMuon`)** |
-| **Post-Training Pipeline** | `SFT v10` | **4K Adapt -> `SFT v11/v12/v13b` -> `SimPO v6` -> `CISPO RLVR v2b`** |
+| **Post-Training Pipeline** | `SFT v10` | **4K Adapt -> `SFT v11` -> `SimPO v6` -> `CISPO RLVR v2b` -> `SFT v14.4` (FP32-Master 0-Template + Structural `Zero-Init ISE`)** |
 | **Released Checkpoint** | `702.3 MB` (FP16) | **`meiiie_ngo_1_2_bf16.pt` (`2.12 GB`, BF16)** |
 
 ---

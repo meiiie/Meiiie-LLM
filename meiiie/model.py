@@ -476,6 +476,7 @@ class MeiiieV2(nn.Module):
         self._liger_ce_module: nn.Module | None = None
         self._use_triton_canon = False
         self.embed = nn.Embedding(cfg.vocab_size, cfg.d_model)
+        self.role_embed = nn.Embedding(3, cfg.d_model) if cfg.use_role_embed else None
         self.smear = SmearGate(cfg.d_model) if cfg.use_smear_gate else None
         self.engram = (
             EngramLite(cfg.d_model, cfg.engram_buckets, cfg.engram_dim, eps=cfg.rms_norm_eps)
@@ -526,6 +527,8 @@ class MeiiieV2(nn.Module):
         std = self.cfg.init_std
         res_std = std / math.sqrt(2.0 * self.cfg.n_layers * self.cfg.num_loops)
         nn.init.normal_(self.embed.weight, mean=0.0, std=std)
+        if self.role_embed is not None:
+            nn.init.zeros_(self.role_embed.weight)
         for name, mod in self.named_modules():
             if isinstance(mod, nn.Linear):
                 if mod is self.lm_head and self.cfg.tie_embeddings:
@@ -640,6 +643,7 @@ class MeiiieV2(nn.Module):
         input_ids: torch.Tensor,
         targets: torch.Tensor | None = None,
         doc_ids: torch.Tensor | None = None,
+        role_ids: torch.Tensor | None = None,
         respect_doc_boundaries: bool = True,
         ignore_index_present: bool | None = None,
         return_logits: bool | None = None,
@@ -659,6 +663,8 @@ class MeiiieV2(nn.Module):
         sin = self.rope_sin[:T]
 
         h = self.embed(input_ids)
+        if self.role_embed is not None and role_ids is not None:
+            h = h + self.role_embed(role_ids).to(h.dtype)
         if self.smear is not None:
             h = self.smear(h, doc_ids)
         if self.engram is not None:
@@ -737,6 +743,7 @@ class MeiiieV2(nn.Module):
         input_ids: torch.Tensor,
         past_kv: KVCache | None = None,
         *,
+        role_ids: torch.Tensor | None = None,
         respect_doc_boundaries: bool = True,
         last_token_only: bool = False,
         return_last_hidden: bool = False,
@@ -783,6 +790,8 @@ class MeiiieV2(nn.Module):
 
         cos, sin = self.rope_cos[start:end], self.rope_sin[start:end]
         h = self.embed(input_ids)
+        if self.role_embed is not None and role_ids is not None:
+            h = h + self.role_embed(role_ids).to(h.dtype)
         prev_embed = None
         if self.smear is not None:
             prev_embed = h[:, -1:].clone()
