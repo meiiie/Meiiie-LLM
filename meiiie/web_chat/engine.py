@@ -8,6 +8,7 @@ from dataclasses import asdict, dataclass
 import gc
 import os
 from pathlib import Path
+import re
 import threading
 import time
 from typing import Iterator, Sequence
@@ -35,6 +36,30 @@ from meiiie.web_chat.safety_guard import (
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
 DEFAULT_FACT_BANK = ROOT_DIR / "assets" / "fact_banks" / "vn_geo_2026_sft_v5.pt"
+
+# Vocative / companion-preposition tail detector preventing the assistant from addressing
+# the user by the assistant's own name (e.g. "Chào bạn Meiiie" or "trò chuyện cùng Meiiie")
+# while keeping self-reference ("Mình là Meiiie") 100% unblocked.
+_SELF_GREETING_VOCATIVE_RE = re.compile(
+    r"(?:^|[\s,!.?])(?:chào(?:\s+(?:bạn|cậu|anh|chị|em|mọi\s+người|buổi\s+(?:sáng|trưa|chiều|tối)))?"
+    r"|xin\s+chào|hello|hi|trò\s+chuyện\s+(?:cùng|với)|nói\s+chuyện\s+(?:cùng|với)|gặp|cùng|với)[\s,!:]*$",
+    re.IGNORECASE,
+)
+
+
+def _compute_self_name_starter_ids(tok: Tokenizer) -> tuple[int, ...]:
+    """Return token IDs that begin 'Meiiie' without overlapping normal Vietnamese pronouns like 'Mình'."""
+    protected: set[int] = set()
+    for safe in (" Mình", "Mình", " mình", "mình", " Mọi", "Mọi"):
+        ids = tok.encode(safe, add_special_tokens=False).ids
+        if ids:
+            protected.add(int(ids[0]))
+    banned: set[int] = set()
+    for cand in (" Meiiie", " meiiie", "Meiiie", "meiiie", " Mei", " mei"):
+        ids = tok.encode(cand, add_special_tokens=False).ids
+        if ids and int(ids[0]) not in protected:
+            banned.add(int(ids[0]))
+    return tuple(sorted(banned))
 
 
 @dataclass(frozen=True)
@@ -363,6 +388,34 @@ def discover_models(
     else:
         models.append(spec_350m)
 
+    # Flagship Meiiie-1B v4 (25B tokens + SFT v12b + CISPO v2b, compact BF16)
+    ckpt_1b_final = _first_existing(
+        [
+            runs / "meiiie_1b_v4_final.pt",
+            runs / "meiiie_1b_v4" / "meiiie_1b_v4_cispo_v2b_bf16.pt",
+        ]
+    )
+    if ckpt_1b_final is not None:
+        spec_1b_final = ModelSpec(
+            id="meiiie-1b-v4",
+            name="Meiiie 1B v4 · 25B (CISPO v2b)",
+            short_name="Meiiie 1B v4",
+            tier="free",
+            tier_label="Chủ lực · 25B tok",
+            tagline="Mô hình thuần Việt 991M tham số huấn luyện từ con số 0 qua 25 tỷ token + SFT v12b + CISPO v2b.",
+            params_label="991M · BF16",
+            speed_label="Chủ lực 1B",
+            checkpoint_path=str(ckpt_1b_final),
+            available=True,
+            is_default=True,
+            status_label="Sẵn sàng",
+            size_mb=_size_mb(ckpt_1b_final),
+        )
+        models = [spec_1b_final] + [
+            ModelSpec(**{**asdict(m), "is_default": False})
+            for m in models
+        ]
+
     # Preview Meiiie-1B v4 [beta] base pretrain checkpoint (auto-unlocks on GPU when weights are present)
     ckpt_1b_v4 = _first_existing(
         [
@@ -491,6 +544,7 @@ class MeiiieChatEngine:
         self.tok = Tokenizer.from_file(str(self.tokenizer_path))
         self.eos_id = int(self.tok.token_to_id("<eos>") or 3)
         self.stop_ids = set(get_stop_token_ids(self.tok))
+        self._self_name_starter_ids = _compute_self_name_starter_ids(self.tok)
         self.models_list: list[ModelSpec] = list(models) if models is not None else discover_models()
         self.models_by_id: dict[str, ModelSpec] = {m.id: m for m in self.models_list}
         self.max_loaded_models = max(1, max_loaded_models)
@@ -584,8 +638,13 @@ class MeiiieChatEngine:
         top_p: float,
         repetition_penalty: float,
         prev_assistant_ids: Sequence[int] = (),
+        banned_next_ids: Sequence[int] = (),
     ) -> int:
         scores = logits[0, -1, :].float().clone()
+        if banned_next_ids:
+            for tid in banned_next_ids:
+                if 0 <= int(tid) < scores.numel():
+                    scores[int(tid)] = float("-inf")
         if repetition_penalty != 1.0 and generated_ids:
             seen = torch.tensor(sorted(set(generated_ids)), dtype=torch.long, device=scores.device)
             vals = scores[seen]
@@ -791,6 +850,10 @@ class MeiiieChatEngine:
                     ctx = seq[:, -model.cfg.max_seq_len :]
                     step_logits = model(ctx, respect_doc_boundaries=False, last_token_only=True)["logits"]
 
+                banned_ids: tuple[int, ...] = ()
+                if mode.raw_domain_tag is None and step < 18 and generated_ids and self._self_name_starter_ids:
+                    if _SELF_GREETING_VOCATIVE_RE.search(self.tok.decode(generated_ids)):
+                        banned_ids = self._self_name_starter_ids
                 next_id = self._sample_next_token(
                     step_logits,
                     generated_ids=generated_ids,
@@ -798,6 +861,7 @@ class MeiiieChatEngine:
                     top_p=mode.top_p,
                     repetition_penalty=mode.repetition_penalty,
                     prev_assistant_ids=prev_assistant_ids,
+                    banned_next_ids=banned_ids,
                 )
                 if next_id in self.stop_ids:
                     stop_reason = "stop"

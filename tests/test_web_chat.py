@@ -395,3 +395,30 @@ def test_p0_harness_safety_guard_blocks_sensitive_and_preserves_benign() -> None
     assert done[0]["metadata"]["safety_guard"]["stage"] == "input"
     assert "350M" in done[0]["content"]
 
+
+def test_vocative_self_greeting_anti_echo_guard() -> None:
+    import torch
+    from meiiie.web_chat.engine import _SELF_GREETING_VOCATIVE_RE, _compute_self_name_starter_ids
+
+    # Must trigger ONLY after vocative greeting / companion prepositions, never after self-reference "Mình là"
+    for should_match in ("Chào", "Chào bạn", "Chào bạn,", "Chào buổi tối", "trò chuyện cùng", "nói chuyện với"):
+        assert _SELF_GREETING_VOCATIVE_RE.search(should_match), f"Expected match: {should_match!r}"
+    for should_not_match in ("Chào bạn! Mình là ", "Mình tên là ", "Hôm nay trời mưa "):
+        assert not _SELF_GREETING_VOCATIVE_RE.search(should_not_match), f"Unexpected match: {should_not_match!r}"
+
+    engine = MeiiieChatEngine(models=[], cpu_threads=1)
+    banned = _compute_self_name_starter_ids(engine.tok)
+    assert len(banned) >= 2
+    minh_id = engine.tok.encode(" Mình", add_special_tokens=False).ids[0]
+    assert minh_id not in banned
+
+    # Greedy sampling with banned_next_ids must skip the top-1 banned token cleanly
+    logits = torch.full((1, 1, engine.tok.get_vocab_size()), -10.0)
+    logits[0, 0, banned[0]] = 5.0
+    logits[0, 0, minh_id] = 4.0
+    picked = engine._sample_next_token(
+        logits, generated_ids=[1], temperature=0.0, top_p=0.9, repetition_penalty=1.0, banned_next_ids=banned
+    )
+    assert picked == minh_id
+
+
