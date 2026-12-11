@@ -1,4 +1,4 @@
-# Nghiên cứu #40: Vòng 3 Đột biến Thế hệ `Meiiie 2 (v5)` — `Fine-Grained MoE + MTP-3` (`-0,0750 BPB`), Nghịch lý `VN-SuperBPE` Ngôn ngữ Đơn lập và **Định lý Mỏ Neo Tầng 0 (`Layer-0 Induction Anchor Theorem`)**
+# Nghiên cứu #40: Vòng 3 Đột biến `Meiiie 2 (v5)` (`Fine-Grained MoE + MTP-3`, `VN-SuperBPE 32k`, Khảo sát Vị trí Tầng 0) và **Kiểm định Tự phản bác (`F1..F5`) & Tiền lệ 2024–2026**
 
 - **Ngày thực nghiệm:** 11–12/12/2026
 - **Phần cứng kiểm chứng:** 1× NVIDIA RTX PRO 6000 Blackwell (96 GB, BF16)
@@ -7,6 +7,7 @@
   - `runs/meiiie2_frontier/round3_mqar_forensics.json` (7 phép phẫu thuật giải phẫu MQAR)
   - `runs/meiiie2_frontier/round3_layer0_theorem.json` (5 phép kiểm chứng 1.400 bước trên PG-GDN, PlainGDN, LFM Conv7)
   - `runs/meiiie2_frontier/round3_reviewer_proof.json` (4 đối chứng thuần không Engram/Canon4/DiffAttn + `M4_APEX` Layer-0 Anchor 60 MB tiếng Việt)
+  - `runs/meiiie2_frontier/round3_self_refutation.json` (5 phép tự phản bác `F1..F5` tách biệt nhân quả `ShortConv4`, `Canon4`, `Engram`, `DiffGatedGQA`)
   - `paper/figures/meiiie_2_round3_mutation_card.png` (biểu đồ 300-DPI)
 
 ---
@@ -39,7 +40,7 @@
 
 ---
 
-## 3. Phát hiện #3 (Tầm `NeurIPS / ICLR Oral`): **Định lý Mỏ Neo Tầng 0 (`Layer-0 Induction Anchor Theorem`) cho Mô hình Lai Tuyến tính - Chú ý**
+## 3. Phát hiện #3 (Giả thuyết cần kiểm định sâu, CHƯA đủ điều kiện gọi là định lý): Vị trí Tầng 0 và Cộng hưởng `DiffGatedGQA + Canon4` trên MQAR-256
 
 Thử nghiệm trên **MQAR-256** (`16` cặp khóa-giá trị + `192` token nhiễu ngăn cách, kiểm định trên `N = 8.192..10.240` truy vấn chưa gặp, `8L, d=256`):
 
@@ -72,3 +73,26 @@ Thử nghiệm trên **MQAR-256** (`16` cặp khóa-giá trị + `192` token nhi
   1. **Pretrain sạch (0% rác `sft_v8`):** 70% văn bản Việt sạch + 30% sách giáo khoa tổng hợp / giải thích nhân quả (`Phi-4 / Nemotron-CC` thuần Việt).
   2. **Cross-Register Bridge Mid-Training:** Chuyển hóa xen kẽ kho văn học Nam Cao / Thạch Lam / Vũ Trọng Phụng / câu đố dân gian / địa lý-lịch sử chuẩn sang hội thoại 6–10 lượt để hợp nhất không gian biểu diễn `<|tanvan|>` và `<|hoithoai|>`.
   3. **Dual-Critic On-Policy Distillation (`Logic-Soul Decoupled OPD`):** Critic lớn chấm logic/sự thật/bám mạch 10 lượt (0% chép văn phong dịch), Critic Việt chấm hồn văn tiết chế & trào phúng.
+
+---
+
+## 5. Kiểm định Liêm chính Khoa học: Tự phản bác (`F1..F5`) & Đối chiếu Tiền lệ 2024–2026
+
+Để tránh tự huyễn hoặc biến cải tiến kỹ thuật thành "đột phá học thuật", toàn bộ 3 kết quả Vòng 3 đã được đối chiếu chéo với tài liệu công bố tới năm 2026 và bị thử thách bằng 5 phép tự phản bác nhân quả (`F1..F5`, `MQAR-256`, `8L d=256`, `1.400` bước, `N=8.192` truy vấn chưa gặp):
+
+| Phép tự phản bác (`round3_self_refutation.json`) | Cấu hình chính xác | Độ chính xác | Loss | Thời gian | Kết luận nhân quả |
+|---|---|---:|---:|---:|---|
+| `F1_RealQwenGDN_ShortConv4_Attn37` | Đúng chuẩn `GatedDeltaNet` (Yang et al., ICLR 2025) CÓ `q/k/v_conv1d (W=4)`, 0 Engram, 0 Canon4, StdGQA, Attn `(3,7)` | `1,71%` | `4,1719` | `34,9s` | Xác nhận kết quả `1,51%` trước đó không phải lỗi cài thiếu `ShortConv4`. |
+| `F2_RealQwenGDN_ShortConv4_Attn07` | Như `F1` nhưng dời Attn sang `(0,7)` | `12,68%` | `3,2773` | `34,9s` | Tầng 0 phá yên ngựa (`7,4x`), nhưng bản thân nó chỉ đạt `12,68%`. |
+| `F5_NoShortConv_Attn07_OnlyDiffAttn` | Chỉ `Layer-0 + DiffGatedGQA`, 0 Canon4, 0 Engram, 0 ShortConv | `20,23%` | `2,9154` | `34,0s` | `DiffGatedGQA` tầng 0 đứng một mình tăng `1,6x` so với StdGQA nhưng chưa bùng nổ. |
+| `F4_NoShortConv_Attn07_OnlyEngram_StdGQA` | Chỉ `Layer-0 + Engram + StdGQA`, 0 Canon4, 0 DiffAttn | `93,16%` | `0,2409` | `32,5s` | **Lộ đường tắt:** `Engram` băm bigram giải gần hết cặp liền kề `(k_i, v_i)` của MQAR chuẩn. |
+| **`F3_NoShortConv_Attn07_DiffCanon4_NoEngram`** | **0 Engram, 0 QKV-ShortConv**, chỉ `Layer-0 DiffGatedGQA + Canon4` | **`99,99%`** | **`0,0002`** | `37,4s` | **Nhân quả sạch duy nhất:** Cộng hưởng 3 chiều `Layer-0 + Canon4 + DiffGatedGQA` đạt `8191/8192` không cần `Engram`. |
+
+### Đánh giá thẳng thắn từng tuyên bố trước hội đồng phản biện 2026
+1. **`Fine-Grained MoE + MTP-3` (`-0,0750 BPB`):** **Không mới về học thuật** (đã được công bố và mở rộng bởi `DeepSeek-V3`, `Qwen3-MoE`, `MiniMax`, `OLMoE`). Giá trị nằm ở **hiệu quả kỹ thuật thực dụng cực cao cho `Meiiie 2`** (nhân 3–4x dung lượng tri thức ở cùng FLOPs và tự giải mã suy đoán).
+2. **`VN-SuperBPE` thua ở 32k (`+0,0573 BPB`):** **Đã có tiền lệ một phần** trong các khảo sát đa ngữ `SuperBPE / BoundlessBPE` 2025–2026 (đã báo cáo thụt lùi `0,01–0,06 BPB` trên tiếng Trung, tiếng Hungary và ở từ điển nhỏ 32k). Thí nghiệm `R3-A` của chúng ta còn **2 lỗ hổng kiểm soát**: `T1` chỉ lấp `25.881/32.768` mã và chạy ít hơn `239` bước (`91,3s` vs `110,2s`). Cần sửa cả 2 lỗ hổng này (đủ 32k/64k, so ngang wall-clock, mở rộng Việt-Thái-Lào-Trung) trước khi viết thành luận điểm khoa học.
+3. **Mỏ Neo Tầng 0 (`Layer-0 DiffGatedGQA + Canon4`):** **Bản thân ý tưởng đặt Attention ở tầng 0 và cuối mạng đã được nêu trước** trong các phân tích vị trí tầng lai quanh `Mamba-3` và *A Systematic Analysis of Hybrid Linear Attention* (2025–2026); `Canon layers` do Allen-Zhu công bố (NeurIPS 2025–2026); `ShortConv4` cho GDN do Yang et al. công bố (ICLR 2025). Thứ còn tồn tại sau tự phản bác `F1..F5` là **tốc độ chuyển pha nảy mầm Induction cực nhanh của bộ ba `Layer-0 + Canon4 + DiffGatedGQA`** (`99,99%` ở 1.400 bước, 0 Engram). Tuy nhiên vẫn còn **3 câu hỏi phản biện sống còn chưa kiểm chứng**:
+   - Liệu `Canon4 (W=4)` có chỉ ăn may trên `MQAR` cặp liền kề khoảng cách 1 token, còn sang cặp **cách xa nhau `4..16` token** trên văn bản tiếng Việt thật thì mất tác dụng?
+   - Nếu huấn luyện lâu hơn (`5.000–10.000` bước), vị trí chuẩn `(3, 7)` có tự thoát yên ngựa và đuổi kịp `99,9%` không?
+   - Làm sao loại bỏ cái giá **`0,018 BPB`** khi dời cả tầng Full Attention lên tầng 0 (ví dụ: thay bằng 1–2 head cố định / cửa sổ ngắn ở tầng 0)?
+4. **Cơ hội `A*` độc bản nhất chưa bị chiếm chỗ:** Bài toán **`Cross-Register Latent Isolation`** (chứng minh cơ học vì sao văn phong văn học và trào phúng Việt bị nhốt trong `<|tanvan|>` không chảy sang hội thoại `<|hoithoai|>`, và cách nối cầu triệt để cho mô hình tiếng Việt train-from-scratch). Các nghiên cứu gần nhất (`Yang & Carpuat 2025` về register prompting; `Lu et al., TMLR 2026` về random-projection style latent) mới xử lý style transfer 1 lượt lúc suy luận, chưa giải bài toán kế thừa bản sắc văn học vào hội thoại thông minh đa lượt.

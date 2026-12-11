@@ -1,0 +1,108 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{hyperref}
+\usepackage[margin=1in]{geometry}
+
+\newtheorem{theorem}{Theorem}
+\newtheorem{proposition}{Proposition}
+
+\title{\textbf{ElastoCanon \& Micro-Anchor: Three-Pillar Symbiotic Elastic Induction for Sub-Quadratic Hybrid Language Models}}
+\author{Neko Core Research (\texttt{Meiiie} Project, Vietnam)}
+\date{December 12, 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Modern sub-quadratic hybrid language models (e.g., Gated DeltaNet, Mamba-2/3 hybrids, Qwen3-Next, Kimi Linear) rely on fixed-width local horizontal mixers such as depthwise \texttt{ShortConv-4} (Yang et al., ICLR 2025), static \texttt{Canon-4} layers (Allen-Zhu, NeurIPS 2025), or dynamic short convolutions (2026) to enable associative recall and induction. We expose a fundamental geometric failure mode shared by all fixed-width horizontal mixers: a sharp \emph{Fixed-Kernel Binding Horizon} at key-value separation $g \ge K$, causing even $4\times$-wider static (\texttt{Canon-16}) and dynamic (\texttt{DynShortConv-16}) convolutions to collapse to random chance ($12.0\%$--$13.2\%$) on out-of-distribution (OOD) non-adjacent associative recall. To overcome this barrier, we introduce \textbf{ElastoCanon}, an $O(d)$-state, $O(T)$-time content-gated elastic horizontal latch ($c_t = (1-\alpha_t)\odot c_{t-1} + \alpha_t \odot x_t$) paired with a zero-tax Layer-0 \textbf{Micro-Anchor} (1--2 parallel Differential Attention heads that preserve all deep global attention layers). Through exhaustive factorial ablations, we establish a \textbf{Three-Pillar Symbiotic Co-Emergence} law showing that \emph{ElastoCanon}, \emph{Layer-0 access}, and \emph{Differential common-mode cancellation} are each individually necessary: removing any single pillar collapses OOD recall to $\sim 12\%$, whereas their trinity spontaneously learns an unsupervised digital Latch-Hold-Release flip-flop circuit ($\alpha_{\text{KEY}} = 0.552$, $\alpha_{\text{FILLER}} \approx 0.044$, $\beta_{\text{VAL}} = 0.685$) achieving \textbf{99.1\% $\pm$ 0.3\%} (full Layer-0) and \textbf{96.2\% $\pm$ 1.8\%} (Micro-Anchor-2H) zero-shot $4\times$ OOD gap extrapolation ($g = 32$) across 3 independent seeds with no link marker. We further engineer a fused Triton register-scan kernel matching FP32 gradients to $4.77\times 10^{-7}$ while running \textbf{68.12$\times$ faster} than PyTorch parallel scan and \textbf{2.32$\times$ faster} than \texttt{nn.Conv1d(W=4)} at $D=2048$ ($1.380$ ms vs.\ $3.207$ ms). On 65.5M real Vietnamese tokens (12L, A100 80 GB, $N=18{,}646$ real $g \ge 16$ 3-gram induction targets), \texttt{ElastoCanon} outperforms 12/12 Full Softmax Attention ($-8.76$ PPL, $+5.28$ pp induction at $4\times$ less KV cache), \texttt{GatedDeltaNet}, \texttt{Canon-4}, and \texttt{DynShortConv-4}; inside a 185M Fine-Grained MoE + MTP-3 hybrid (\texttt{Meiiie 2 APEX}, Blackwell 96 GB), adding Layer-0 \texttt{ElastoCanon + Micro-Anchor-2H} improves 6-domain UTF-8 bits-per-byte by \textbf{-0.0203 BPB} ($1.6116 \to 1.5913$) at $+0.27\%$ parameters and $+0.44\%$ wall-clock time.
+\end{abstract}
+
+\section{Introduction}
+Sub-quadratic hybrid architectures interleaving linear recurrences with sparse softmax attention at a 3:1 ratio reduce inference KV-cache footprint by $4\times$ while preserving competitive language modeling quality. Recent theoretical and empirical breakthroughs showed that local horizontal mixing---implemented via \texttt{ShortConv-4} in Gated Delta Networks (Yang et al., ICLR 2025), \texttt{Canon-4} layers (Allen-Zhu, NeurIPS 2025), or dynamic short convolutions (2026)---is essential for forming induction circuits in linear attention models.
+
+However, real natural language rarely places semantic keys and their bound values immediately adjacent ($g=1$). In isolating and analytic languages such as Vietnamese (e.g., \textit{``The former capital of province [X], situated along the Red River since the previous century, is [Y]''}), intervening modifying clauses routinely separate entities from their predicates by $4$ to $32+$ tokens. We ask two fundamental questions:
+\begin{enumerate}
+    \item \emph{Do fixed-width horizontal mixers (static or dynamic) possess a hard binding horizon on non-adjacent associative recall and zero-shot OOD gap extrapolation?}
+    \item \emph{Can an $O(d)$-state elastic latch replace fixed windows without incurring the severe language modeling fluency penalty of stealing deep global attention layers for Layer 0?}
+\end{enumerate}
+
+\section{Theoretical Analysis: From Fixed Horizon to Elastic Latching}
+
+\begin{theorem}[Fixed-Kernel Binding Horizon]
+Consider any causal local convolutional pre-mixer $y_t = \sum_{k=0}^{K-1} w_{t,k}(x_t) \odot x_{t-k}$ of finite kernel width $K$ (static or input-dependent) feeding a single-layer attention or outer-product associative memory block. For any non-adjacent key-value binding task where key $k_i$ at position $t_1$ and value $v_i$ at position $t_2 = t_1 + g$ are separated by independent filler tokens with $g \ge K$, the pre-mixed representation $y_{t_2}$ is strictly independent of $x_{t_1}$ ($\partial y_{t_2} / \partial x_{t_1} \equiv 0$). Consequently, single-hop content-addressable lookup at Layer 0 has zero mutual information with $k_i$ for all $g \ge K$, and any filter trained on $g \in [1, G_{\max}]$ cannot extrapolate to $g > G_{\max}$.
+\end{theorem}
+
+\begin{proposition}[ElastoCanon Expressivity and Unbounded Gap Binding]
+Define the \textbf{ElastoCanon} content-gated elastic horizontal latch with $O(d)$ recurrent state:
+\begin{align}
+    \alpha_t &= \sigma\!\big(W_{\alpha 2}\,\mathrm{SiLU}(W_{\alpha 1} x_t) + b_\alpha\big) \in (0, 1)^d, \\
+    \beta_t &= \sigma\!\big(W_{\beta 2}\,\mathrm{SiLU}(W_{\beta 1} x_t) + b_\beta\big) \in (0, 1)^d, \\
+    c_t &= (1 - \alpha_t) \odot c_{t-1} + \alpha_t \odot x_t, \qquad c_{-1} = 0, \\
+    y_t &= x_t + \beta_t \odot \mathrm{RMSNorm}(c_{t-1}) \;[+ \mathrm{Conv4}_{\mathrm{loc}}(x)_t].
+\end{align}
+For any arbitrary gap $g \in [1, T]$ and any sequence of intervening fillers, there exists a parameter assignment with $\alpha(\text{KEY}) = 1-\epsilon$, $\alpha(\text{FILLER}) = \epsilon$, and $\beta(\text{VAL}) = 1-\epsilon$ such that $\|c_{t_2-1} - x_{t_1}\| = O(g\epsilon)$, collapsing arbitrary-gap non-adjacent induction into a single-hop lookup at Layer 0 in $O(T)$ time and $O(d)$ memory. Initializing $b_\alpha$ across log-spaced timescales $\tau \in [1.05, 32]$ and $b_\beta = -1.1$ ($\beta_0 \approx 0.25$) guarantees non-vanishing gradient $\partial \mathcal{L} / \partial \alpha_t \neq 0$ across all gaps from step 0.
+\end{proposition}
+
+\paragraph{Zero-Tax Layer-0 Micro-Anchor.} Moving an entire global attention layer from $(3, 7, 11)$ to $(0, 5, 11)$ degrades real Vietnamese validation loss by $+0.1109$ ($+5.20$ PPL). Instead, \textbf{Micro-Anchor} preserves all deep global attention layers at $(3, 7, 11)$ and attaches only $1$--$2$ lightweight Differential Attention heads ($1/4$ of a single layer's KV cache) in parallel with Layer-0 \texttt{GatedDeltaNet} atop \texttt{ElastoCanon}.
+
+\paragraph{Why Differential Attention is Necessary (Symbiotic Co-Emergence).} Early in training, $c_{t-1}$ contains a common-mode average over recent fillers. Standard softmax attention amplifies common-mode sinks, drowning the gradient SNR into $\alpha_t$ ($\alpha_{\text{KEY}} = 0.1925 \approx \alpha_{\text{FILLER}} = 0.1934$, accuracy $= 12.3\%$). Differential attention ($A_1 - \lambda A_2$) cancels common-mode filler energy from step 1, boosting gradient SNR into $\alpha_t$ and triggering a coupled phase transition into an exact digital flip-flop circuit.
+
+\section{Hardware-Aware Fused Triton Register Scan}
+Naive parallel prefix scans incur $O(\log T)$ global memory round-trips ($93.98$ ms at $B=32, T=1024, D=2048$). Because $c_t$ is strictly elementwise in $d$, we map each $(b, d\text{-tile})$ with $\texttt{BLOCK\_D}=128$ to a single Triton thread block keeping $c \in \mathbb{R}^{128}$ wholly in FP32 registers across $t = 0\dots T-1$ (and exact reverse adjoint $\text{adj}_t = \text{adj}_{t+1}(1-\alpha_{t+1}) + dy_{t+1}$ in backward). On NVIDIA RTX PRO 6000 Blackwell (BF16 fwd+bwd, $B=32, T=1024$):
+\begin{itemize}
+    \item \textbf{FP32 exact parity:} $\max |\Delta y| = 4.77\times 10^{-7}$, $\max |\Delta dx| = 4.77\times 10^{-7}$, $\max |\Delta d\alpha| = 1.91\times 10^{-6}$.
+    \item \textbf{$D=512$:} $0.771$ ms vs.\ $18.339$ ms PyTorch (\textbf{23.78$\times$}) and $0.761$ ms \texttt{nn.Conv1d(W=4)}.
+    \item \textbf{$D=2048$:} $1.380$ ms vs.\ $93.977$ ms PyTorch (\textbf{68.12$\times$}) and $3.207$ ms \texttt{nn.Conv1d(W=4)} (\textbf{2.32$\times$ faster than Conv4} by eliminating two HBM transposes).
+\end{itemize}
+
+\section{Experiments}
+
+\subsection{Zero-Shot $4\times$ OOD Gap Extrapolation (3 Seeds, No Link Marker)}
+All models ($8$ layers, $d=256$, $0$ Engram, leak-free queries with zero value leakage) are trained strictly on random gaps $g \sim \mathrm{Uniform}\{1..8\}$ for $2{,}000$ steps and evaluated zero-shot on unseen gaps $g \in \{12, 16, 24, 32\}$ ($N = 4{,}096$ queries per gap).
+
+\begin{table}[h]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lccccccc}
+\toprule
+Architecture (8L, $d=256$, 0 Engram) & $g=1$ & $g=4$ & $g=8$ & $g=12$ & $g=16$ & $g=24$ & $g=32$ \\
+\midrule
+\texttt{FullAttn\_8L} (8/8 Softmax, w/ LINK) & 12.6 & 12.8 & 12.7 & 12.9 & 12.2 & 12.6 & 11.9 \\
+\texttt{DynShortConv-16} (Jun 2026, w/ LINK) & 99.7 & 100.0 & 100.0 & 32.5 & 12.4 & 12.4 & 13.2 \\
+\texttt{ElastoCanon + StdAttn(0,7)} (no Diff) & 12.0 & 12.8 & 12.2 & 12.7 & 12.3 & 12.2 & 12.4 \\
+\texttt{RealGDN + SC4 (3,7)} (3-seed, NO LINK) & 48.3$\pm$31 & 16.1$\pm$3.4 & 14.8$\pm$2.7 & 14.8$\pm$2.6 & 14.8$\pm$2.7 & 14.8$\pm$2.6 & 14.6$\pm$2.4 \\
+\texttt{StaticCanon-16 (0,7)} (3-seed, NO LINK) & 22.0$\pm$0.1 & 40.2$\pm$2.3 & 35.5$\pm$1.0 & 12.7$\pm$0.3 & 12.3$\pm$0.4 & 12.8$\pm$0.3 & 12.6$\pm$0.5 \\
+\midrule
+\textbf{\texttt{ElastoCanon\_PureNoLocal (0,7)}} & \textbf{100.0} & \textbf{100.0} & \textbf{100.0} & \textbf{99.9} & \textbf{99.8} & \textbf{97.5} & \textbf{98.0} \\
+\textbf{\texttt{ElastoCanon + DiffAttn(0,7)}} (3-seed) & \textbf{100.0$\pm$0} & \textbf{100.0$\pm$0} & \textbf{100.0$\pm$0} & \textbf{100.0$\pm$0} & \textbf{99.8$\pm$0.1} & \textbf{98.9$\pm$0.3} & \textbf{99.1$\pm$0.3} \\
+\textbf{\texttt{ElastoCanon + Micro2H (3,7)}} (3-seed) & \textbf{100.0$\pm$0} & \textbf{100.0$\pm$0} & \textbf{100.0$\pm$0} & \textbf{99.9$\pm$0.0} & \textbf{99.5$\pm$0.1} & \textbf{96.3$\pm$1.6} & \textbf{96.2$\pm$1.8} \\
+\bottomrule
+\end{tabular}}
+\caption{Zero-shot OOD gap extrapolation accuracy (\%) trained only on $g \in [1, 8]$.}
+\end{table}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\textwidth]{figures/elastocanon_three_pillar_discovery_card.png}
+\caption{Zero-shot $4\times$ OOD extrapolation, emergent flip-flop gate trajectory at unseen $g=16$, 5,000-step phase transition on $g=8$, and Three-Pillar necessity ablation.}
+\end{figure}
+
+\subsection{Real Vietnamese 12L Language Modeling (65.5M Tokens) \& Meiiie 2 APEX (60 MB)}
+On A100 80 GB ($12$ layers, $d=512$, $65.5$M real Vietnamese tokens, evaluated on $262{,}144$ unseen tokens and $N=18{,}646$ real-document $g \ge 16$ repeated 3-gram induction targets): \texttt{ElastoCanon 12L} achieves \#1 validation loss ($3.7431$, PPL $42.23$) vs.\ \texttt{FullAttn 12/12} ($3.9316$, PPL $50.99$), \texttt{RealGDN+SC4} ($3.8274$), \texttt{Canon-4} ($3.7906$), and \texttt{DynShortConv-4} ($3.7450$), while \texttt{ElastoCanon + MicroAnchor-2H} achieves \#1 real induction accuracy ($81.32\%$) and \texttt{Surgical ZeroMicro2H} achieves \#1 ICL gain ($+0.0754$) and \#1 induction loss ($1.0188$) at $89.3$k tok/s.
+
+Inside the 185M Fine-Grained MoE + MTP-3 hybrid (\texttt{Meiiie 2 APEX}, ISO-60MB 6-domain Vietnamese on Blackwell 96 GB, identical harness): adding Layer-0 \texttt{ElastoCanon + MicroAnchor-2H} (\texttt{M5g}) reduces true UTF-8 BPB from $1.6116$ to \textbf{1.5913} (\textbf{-0.0203 BPB}) at $+0.27\%$ parameters ($185.0$M vs.\ $184.5$M) and $+0.44\%$ wall-clock time ($296.4$s vs.\ $295.1$s).
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\textwidth]{figures/elastocanon_hardware_and_vietnamese_pareto.png}
+\caption{Real Vietnamese 65.5M-token Pareto frontier, Meiiie 2 APEX ISO-60MB BPB comparison, and Fused Triton latency benchmark at $D=2048$.}
+\end{figure}
+
+\section{Honest Limitations and Future Work}
+Our empirical language-modeling validation is currently conducted at $60$M--$185$M parameter scale ($65.5$M real tokens and $60$ MB 6-domain ISO-bytes). Validating \texttt{ElastoCanon + Micro-Anchor} at $1$B--$3$B scale over $100$B+ multilingual (Vietnamese, English, code) tokens with $16$K--$64$K RULER retrieval, and adding single-line \texttt{doc\_ids} reset flags inside the Triton register kernel for packed training, constitute our immediate next milestones toward \texttt{Meiiie 2 (v5)}.
+
+\end{document}
