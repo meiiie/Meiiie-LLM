@@ -94,7 +94,12 @@ def evaluate_meiiie_cross_lab_bpb(
     obj = torch.load(ckpt_path, map_location="cpu", weights_only=False)
     cfg = MeiiieConfig(**obj["config"])
     model = MeiiieV2(cfg)
-    model.load_state_dict(obj["model"], strict=False)
+    sd = {(k[10:] if k.startswith("_orig_mod.") else k): v for k, v in obj["model"].items()}
+    res = model.load_state_dict(sd, strict=False)
+    bad_m = [k for k in res.missing_keys if k not in {"rope_cos", "rope_sin"}]
+    bad_u = [k for k in res.unexpected_keys if k not in {"rope_cos", "rope_sin"}]
+    if bad_m or bad_u:
+        raise RuntimeError(f"Arena checkpoint mismatch: missing={bad_m[:4]}, unexpected={bad_u[:4]}")
     if device.type == "cuda" and torch.cuda.is_bf16_supported():
         model = model.to(device=device, dtype=torch.bfloat16)
     else:

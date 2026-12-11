@@ -446,16 +446,34 @@ def _parse_vn_number(raw: str) -> float | None:
         return None
 
 
-def extract_final_number(text: str) -> float | None:
-    if not text:
-        return None
-    cleaned = re.sub(r"<nghi>.*?</nghi>", "", text, flags=re.DOTALL | re.IGNORECASE).strip()
-    target = cleaned or text
-    # Prefer the LAST explicit conclusion marker so problem restatements at the start never shadow the final answer.
+_VN_SPELLED_NUMS: dict[str, float] = {
+    "không": 0.0,
+    "một": 1.0,
+    "hai": 2.0,
+    "ba": 3.0,
+    "bốn": 4.0,
+    "tư": 4.0,
+    "năm": 5.0,
+    "sáu": 6.0,
+    "bảy": 7.0,
+    "tám": 8.0,
+    "chín": 9.0,
+    "mười": 10.0,
+}
+
+_VN_SPELLED_RE = re.compile(
+    r"(?:là|bằng|mất|sau|còn|được)\s+(" + "|".join(_VN_SPELLED_NUMS.keys()) + r")\b",
+    re.IGNORECASE,
+)
+
+
+def _extract_from_segment(seg: str) -> float | None:
     explicit_matches = list(
         re.finditer(
-            r"(?:đáp án|đáp số|kết quả|chốt|trả lời)[^\n]{0,40}?(" + _NUM_TOKEN_RE.pattern + r")",
-            target,
+            r"(?:đáp án|đáp số|kết quả|chốt|trả lời|lợi nhuận|giá trị của x|x\s*=|lãi|diện tích|phải trả|đầy bể|gặp nhau)[^\n]{0,45}?("
+            + _NUM_TOKEN_RE.pattern
+            + r")",
+            seg,
             flags=re.IGNORECASE,
         )
     )
@@ -463,22 +481,28 @@ def extract_final_number(text: str) -> float | None:
         val = _parse_vn_number(m.group(1))
         if val is not None:
             return val
-    # Otherwise check the LAST domain conclusion phrase (e.g. "phải trả 576", "con 11 tuổi").
-    domain_matches = list(
-        re.finditer(
-            r"(?:x\s*=|lãi|diện tích|phải trả|đầy bể|tuổi|tổng)[^\n]{0,40}?(" + _NUM_TOKEN_RE.pattern + r")",
-            target,
-            flags=re.IGNORECASE,
-        )
-    )
-    for m in reversed(domain_matches):
-        val = _parse_vn_number(m.group(1))
+    nums = _NUM_TOKEN_RE.findall(seg)
+    if nums:
+        return _parse_vn_number(nums[-1])
+    sp = list(_VN_SPELLED_RE.finditer(seg))
+    if sp:
+        return _VN_SPELLED_NUMS.get(sp[-1].group(1).lower())
+    return None
+
+
+def extract_final_number(text: str) -> float | None:
+    if not text:
+        return None
+    cleaned = re.sub(r"<nghi>.*?</nghi>", "", text, flags=re.DOTALL | re.IGNORECASE).strip()
+    target = cleaned or text
+    # Split into sentences without breaking Vietnamese thousands/decimal separators (e.g. 2.400)
+    sents = [s.strip() for s in re.split(r"(?<!\d)[.!?]+(?:\s+|$)|\n+", target) if s.strip()]
+    # Prefer the final concluding sentence so early problem restatements never shadow the answer.
+    for sent in reversed(sents[-2:]):
+        val = _extract_from_segment(sent)
         if val is not None:
             return val
-    nums = _NUM_TOKEN_RE.findall(target)
-    if not nums:
-        return None
-    return _parse_vn_number(nums[-1])
+    return _extract_from_segment(target)
 
 
 def grade_math_item(item: MathItem, response: str) -> dict[str, Any]:

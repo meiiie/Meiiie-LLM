@@ -43,6 +43,21 @@ def test_math_grader_handles_vietnamese_thousands_and_decimals():
     assert grade_math_item(item, "Doanh thu 4.320 trừ 1.920 còn lãi 2.400 nghìn đồng.")["passed"] is True
     assert grade_math_item(item, "Đáp số: 2400")["passed"] is True
     assert grade_math_item(item, "Đáp số: 2500")["passed"] is False
+    # Problem restatement with "Tổng ..." at the start must NOT shadow the concluding sentence
+    prose_01 = (
+        "Tổng doanh thu từ việc bán phở bò là 2.880 nghìn đồng và từ phở gà là 1.440 nghìn đồng. "
+        "Sau khi trừ chi phí 1.920 nghìn đồng, lợi nhuận của buổi sáng đó là 2.400 nghìn đồng."
+    )
+    assert grade_math_item(item, prose_01)["passed"] is True
+    prose_02 = (
+        "Tổng quãng đường hai xe cần đi là 210 km. "
+        "Sau 140 phút hai xe sẽ gặp nhau."
+    )
+    assert grade_math_item(MATH_ITEMS[1], prose_02)["passed"] is True
+    prose_05 = "Hợp nhất -15 và 17 cho kết quả là 2. Giải tiếp ta tìm được.\n\nGiá trị của x là 17."
+    assert grade_math_item(MATH_ITEMS[4], prose_05)["passed"] is True
+    prose_06 = "Vòi hai đầy bể trong 3 giờ. Suy luận cho thấy thời gian cần thiết chính là hai giờ."
+    assert grade_math_item(MATH_ITEMS[5], prose_06)["passed"] is True
 
 
 def test_code_grader_executes_and_blocks_bad_imports():
