@@ -1,12 +1,13 @@
 /* Meiiie Local-First Public Demo Bridge for authentic Neko Aurora UI
  * - Keeps 100% of every visitor's bots, settings, and chat history privately in their own browser localStorage.
- * - Streams real Vietnamese replies from Meiiie's stateless, FIFO-queued /api/public/chat/stream endpoint.
- * - Zero shared user sessions or cross-visitor chat leaks.
+ * - Streams real Vietnamese replies directly from Meiiie-1B v4 on batched A100 GPU (with automatic fallback) and zero serial queue.
+ * - Shows an explicit first-visit consent modal for anonymized training-data contribution.
  */
 (function () {
   "use strict";
 
-  const STORE_KEY = "meiiie.aurora.workspace.v2";
+  const STORE_KEY = "meiiie.aurora.workspace.v3";
+  const CONSENT_KEY = "meiiie.training_consent.v1";
   const REAL_FETCH = window.fetch.bind(window);
   const REAL_ES = window.EventSource;
 
@@ -30,8 +31,102 @@
 
   // Catalog of real Meiiie models & modes loaded dynamically from /api/public/models
   let serverModels = [];
-  let defaultModelId = "meiiie-350m-v3";
+  let defaultModelId = "meiiie-1b-v4";
+  let gpuAccelerated = false;
   let modelsLoadedPromise = null;
+
+  function hasTrainingConsent() {
+    try {
+      return localStorage.getItem(CONSENT_KEY) === "accepted";
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function grantTrainingConsent() {
+    try {
+      localStorage.setItem(CONSENT_KEY, "accepted");
+    } catch (_) {}
+  }
+
+  let consentModalEl = null;
+
+  function renderConsentModal(readOnlyView) {
+    if (!document.body) return;
+    if (!consentModalEl) {
+      const wrap = document.createElement("div");
+      wrap.id = "meiiieConsentBackdrop";
+      wrap.className = "meiiie-consent-backdrop hidden";
+      wrap.setAttribute("role", "dialog");
+      wrap.setAttribute("aria-modal", "true");
+      wrap.setAttribute("aria-labelledby", "meiiieConsentTitle");
+      wrap.innerHTML = `
+        <div class="meiiie-consent-card">
+          <div class="meiiie-consent-badge"><span class="meiiie-consent-badge-dot"></span>Meiiie-1B v4 · Neko Core Open Demo</div>
+          <h2 class="meiiie-consent-title" id="meiiieConsentTitle">Điều khoản trải nghiệm &amp; dữ liệu huấn luyện</h2>
+          <p class="meiiie-consent-lead">Chào mừng bạn dùng thử <strong>Meiiie-1B v4</strong>, mô hình ngôn ngữ thuần Việt 1 tỷ tham số do Neko Core huấn luyện từ đầu. Trước khi bắt đầu, vui lòng xác nhận đồng ý với nguyên tắc sau:</p>
+          <ul class="meiiie-consent-points">
+            <li><strong>Cải thiện mô hình tiếng Việt:</strong> Nội dung hội thoại thử nghiệm của bạn sẽ được lưu trữ ẩn danh để hỗ trợ đánh giá chất lượng và huấn luyện các thế hệ Meiiie tốt hơn trong tương lai.</li>
+            <li><strong>Bảo vệ quyền riêng tư:</strong> Dữ liệu lưu ẩn danh không gắn tài khoản cá nhân hay địa chỉ IP. Tuy nhiên, vui lòng <strong>không nhập mật khẩu, thông tin ngân hàng, căn cước hoặc bí mật cá nhân</strong>.</li>
+            <li><strong>Bản nghiên cứu đang phát triển:</strong> Meiiie-1B v4 là mô hình 1B mới ra mắt, đôi khi vẫn có thể sai sót về sự kiện hoặc số liệu; hãy kiểm chứng lại thông tin quan trọng.</li>
+          </ul>
+          <label class="meiiie-consent-check" id="meiiieConsentCheckRow">
+            <input type="checkbox" id="meiiieConsentCheckbox">
+            <span>Tôi đã đọc và đồng ý cho phép lưu trữ ẩn danh nội dung hội thoại để hỗ trợ cải thiện và huấn luyện các thế hệ Meiiie sau này.</span>
+          </label>
+          <div class="meiiie-consent-actions">
+            <button type="button" class="meiiie-consent-accept" id="meiiieConsentAcceptBtn" disabled>Đồng ý và bắt đầu trò chuyện</button>
+          </div>
+        </div>
+      `;
+      document.body.appendChild(wrap);
+      consentModalEl = wrap;
+
+      const cb = wrap.querySelector("#meiiieConsentCheckbox");
+      const btn = wrap.querySelector("#meiiieConsentAcceptBtn");
+      cb.addEventListener("change", () => {
+        btn.disabled = !cb.checked;
+      });
+      btn.addEventListener("click", () => {
+        if (!hasTrainingConsent() && !cb.checked) return;
+        grantTrainingConsent();
+        wrap.classList.add("hidden");
+      });
+    }
+
+    const cb = consentModalEl.querySelector("#meiiieConsentCheckbox");
+    const btn = consentModalEl.querySelector("#meiiieConsentAcceptBtn");
+    const already = hasTrainingConsent();
+    if (already && readOnlyView) {
+      cb.checked = true;
+      cb.disabled = true;
+      btn.disabled = false;
+      btn.textContent = "Đã đồng ý · Tiếp tục trò chuyện";
+    } else {
+      cb.disabled = false;
+      cb.checked = already;
+      btn.disabled = !already;
+      btn.textContent = "Đồng ý và bắt đầu trò chuyện";
+    }
+    consentModalEl.classList.remove("hidden");
+  }
+
+  function initConsentUi() {
+    const termsBtn = document.getElementById("meiiieTermsBtn");
+    if (termsBtn && !termsBtn.dataset.boundConsent) {
+      termsBtn.dataset.boundConsent = "1";
+      termsBtn.addEventListener("click", () => renderConsentModal(true));
+    }
+    if (!hasTrainingConsent()) {
+      renderConsentModal(false);
+    }
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", initConsentUi, { once: true });
+  } else {
+    setTimeout(initConsentUi, 0);
+  }
 
   const MODE_LABELS = {
     chat: "Trò chuyện",
@@ -59,7 +154,7 @@
     const avail = serverModels.filter((m) => m.available);
     const list = avail.length
       ? avail
-      : [{ id: "meiiie-350m-v3", name: "Meiiie 350M v3 · Chặng 6B (SFT v10)", short_name: "Meiiie 350M v3 · 6B", params_label: "351M" }];
+      : [{ id: "meiiie-1b-v4", name: "Meiiie 1B v4 · Neko Core", short_name: "Meiiie 1B v4", params_label: "991M" }];
 
     return list.map((m) => ({
       id: encodeSelection(m.id, "chat"),
@@ -73,14 +168,14 @@
   function aiInfoFor(selection) {
     const { modelId } = decodeSelection(selection);
     const spec = serverModels.find((m) => m.id === modelId) || serverModels[0];
-    const shortName = spec ? (spec.short_name || spec.name) : "Meiiie 350M v3 · 6B";
+    const shortName = spec ? (spec.short_name || spec.name) : "Meiiie 1B v4";
     const unifiedSel = encodeSelection(spec ? spec.id : (modelId || defaultModelId), "chat");
     return {
       configured: true,
       provider: "Meiiie",
       model: unifiedSel,
       modelLabel: shortName,
-      runtime: "Meiiie CPU · Neko Core",
+      runtime: gpuAccelerated ? "Meiiie A100 GPU · Neko Core" : "Meiiie · Neko Core",
       selection: unifiedSel,
     };
   }
@@ -89,31 +184,31 @@
     const t = nowIso();
     return [
       {
-        id: "meiiie-350m",
-        name: "Meiiie 350M",
-        desc: "Trò chuyện tiếng Việt · 350M v3 Chặng 6B SFT v10 (5,46B token · 86,7% đa lượt)",
+        id: "meiiie-1b-v4",
+        name: "Meiiie 1B v4",
+        desc: "Mô hình thuần Việt 1 tỷ tham số · 25 tỷ token từ đầu (A100 GPU, không hàng đợi)",
         av: { shape: 1, color: 0 },
         pin: true,
         status: "idle",
         t,
-        snip: "Sẵn sàng trò chuyện tiếng Việt cùng bạn.",
-        modelSel: encodeSelection("meiiie-350m-v3", "chat"),
+        snip: "Sẵn sàng trò chuyện tiếng Việt mượt mà cùng bạn.",
+        modelSel: encodeSelection("meiiie-1b-v4", "chat"),
         starters: [
           "Chào Meiiie, giới thiệu ngắn gọn về bạn nhé",
-          "Giải thích dễ hiểu vì sao trời mưa mùa hạ hay có mùi đất",
-          "Tối nay hơi mệt, nói vài lời động viên nhẹ nhàng nhé",
+          "Giải thích dễ hiểu vì sao trời mưa mùa hạ hay có mùi đất rất đặc trưng",
+          "Tối nay hơi mệt, nói vài lời trò chuyện nhẹ nhàng và chân thành nhé",
         ],
       },
       {
         id: "meiiie-lucbat",
         name: "Lục Bát",
-        desc: "Meiiie 350M sáng tác thơ lục bát & tự kiểm tra niêm luật prosody.py",
+        desc: "Meiiie 1B v4 sáng tác thơ lục bát & tự động kiểm tra niêm luật vần điệu",
         av: { shape: 4, color: 3 },
         pin: true,
         status: "idle",
         t,
         snip: "Tự động kiểm tra vần bằng trắc lục bát.",
-        modelSel: encodeSelection("meiiie-350m-v3", "poem"),
+        modelSel: encodeSelection("meiiie-1b-v4", "poem"),
         starters: [
           "Viết giúp mình 4 câu thơ lục bát về buổi chiều mưa nhỏ bên hiên nhà",
           "Làm 4 câu lục bát về hoa sen mùa hạ",
@@ -123,17 +218,32 @@
       {
         id: "meiiie-tanvan",
         name: "Tản Văn",
-        desc: "Meiiie 350M viết tản văn, lời chúc ấm áp & đồng sáng tác tiếng Việt",
+        desc: "Meiiie 1B v4 viết tản văn, lời chúc ấm áp & đồng sáng tác tiếng Việt",
         av: { shape: 6, color: 5 },
         pin: true,
         status: "idle",
         t,
-        snip: "Viết tản văn và lời chúc tự nhiên.",
-        modelSel: encodeSelection("meiiie-350m-v3", "essay"),
+        snip: "Viết tản văn và lời chúc tự nhiên, giàu chất Việt.",
+        modelSel: encodeSelection("meiiie-1b-v4", "essay"),
         starters: [
           "Viết một lời chúc sinh nhật ấm áp, chân thành gửi bạn thân",
           "Viết đoạn tản văn ngắn về mùi hoa sữa cuối thu Hà Nội",
           "Viết vài dòng thư tay cảm ơn một người thầy cũ",
+        ],
+      },
+      {
+        id: "meiiie-350m",
+        name: "Meiiie 350M v3",
+        desc: "Thế hệ 350M v3 Chặng 6B SFT v10 (5,46 tỷ token thuần Việt)",
+        av: { shape: 3, color: 1 },
+        pin: false,
+        status: "idle",
+        t,
+        snip: "Bản tiền nhiệm 350M v3 gọn nhẹ.",
+        modelSel: encodeSelection("meiiie-350m-v3", "chat"),
+        starters: [
+          "Kể ngắn 3 câu về một sáng uống cà phê vỉa hè",
+          "Gợi ý 3 việc nhỏ để bắt đầu buổi sáng thư thả",
         ],
       },
       {
@@ -150,22 +260,6 @@
           "Việt Nam hiện có bao nhiêu tỉnh thành sau sắp xếp năm 2025-2026?",
           "Tỉnh Lào Cai mới được sáp nhập từ những tỉnh nào?",
           "Cho mình biết thông tin về tỉnh Lâm Đồng sau sáp nhập",
-        ],
-      },
-      {
-        id: "meiiie-60m-fast",
-        name: "Meiiie 60M Nhanh",
-        desc: "Phản hồi siêu nhanh trên CPU cho câu hỏi ngắn và thử nghiệm",
-        av: { shape: 5, color: 7 },
-        pin: false,
-        status: "idle",
-        t,
-        snip: "Gọn nhẹ 60M tham số, tốc độ cao.",
-        modelSel: encodeSelection("meiiie-60m-fast", "chat"),
-        starters: [
-          "Chào buổi chiều, hôm nay thế nào?",
-          "Kể ngắn 3 câu về một sáng uống cà phê vỉa hè",
-          "Gợi ý 3 việc nhỏ để bắt đầu buổi sáng vui vẻ",
         ],
       },
     ];
@@ -229,6 +323,7 @@
         if (data && Array.isArray(data.models)) {
           serverModels = data.models;
           if (data.default_model_id) defaultModelId = data.default_model_id;
+          gpuAccelerated = Boolean(data.gpu_accelerated);
           // Fallback unavailable bot models to default available model
           const availIds = new Set(serverModels.filter((m) => m.available).map((m) => m.id));
           let changed = false;
@@ -351,6 +446,7 @@
           model_id: modelId,
           mode,
           fact_bank_enabled: true,
+          consent_training: hasTrainingConsent(),
         }),
         signal: controller.signal,
       });
@@ -386,20 +482,13 @@
               continue;
             }
 
-            if (evName === "queue") {
-              emitSSE("delta", {
-                id: taskId,
-                agentId,
-                from: agentId,
-                text: `⏳ ${data.message || "Đang chờ lượt trên CPU…"}`,
-              });
-            } else if (evName === "delta") {
+            if (evName === "delta") {
               if (data.text) {
-                const hadQueueNotice = !runState.accumulated;
+                const isFirst = !runState.accumulated;
                 runState.accumulated += data.text;
                 emitSSE(
                   "delta",
-                  hadQueueNotice
+                  isFirst
                     ? { id: taskId, agentId, from: agentId, text: runState.accumulated }
                     : { id: taskId, agentId, from: agentId, delta: data.text }
                 );
@@ -569,6 +658,10 @@
         return jsonResponse(DB.messages[id] || []);
       }
       if (method === "POST") {
+        if (!hasTrainingConsent()) {
+          renderConsentModal(false);
+          return jsonResponse({ error: "consent_required" }, 403);
+        }
         const text = String(body.text || "").trim();
         if (!text) return jsonResponse({ error: "empty" }, 400);
         const arr = DB.messages[id] || (DB.messages[id] = []);
@@ -719,7 +812,7 @@
         providers: [
           {
             id: "meiiie",
-            name: "Meiiie · Neko Core (Local CPU)",
+            name: gpuAccelerated ? "Meiiie · Neko Core (A100 GPU)" : "Meiiie · Neko Core",
             base: location.origin + "/api/public",
             models: menu.map((m) => m.label),
             hasKey: true,

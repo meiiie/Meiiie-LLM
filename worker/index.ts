@@ -19,19 +19,19 @@ function buildPublicModels(gpuActive: boolean) {
   const models: Array<Record<string, unknown>> = [];
   if (gpuActive) {
     models.push({
-      id: "meiiie-1b-v4-beta",
-      name: "Meiiie 1B v4 [beta] (Chưa luyện hội thoại)",
-      short_name: "Meiiie 1B v4 [beta] · Chưa luyện hội thoại",
+      id: "meiiie-1b-v4",
+      name: "Meiiie 1B v4 · Neko Core",
+      short_name: "Meiiie 1B v4",
       tier: "free",
-      tier_label: "[beta] · 1,44B tok",
+      tier_label: "Mới nhất · 25B tok",
       tagline:
-        "[beta] Checkpoint pretrain nền 991M tham số (mốc step 5,500 · 1,44 tỷ token · chưa luyện hội thoại SFT). Nên thử viết tiếp văn xuôi hoặc tản văn tiếng Việt.",
+        "Mô hình thuần Việt 991M tham số huấn luyện từ đầu trên 25 tỷ token (CISPO v2b), chạy trực tiếp trên A100 80 GB CUDA Graphs không hàng đợi.",
       params_label: "991M · BF16",
-      speed_label: "Blackwell GPU [beta]",
+      speed_label: "A100 GPU Batched",
       available: true,
-      is_default: false,
-      status_label: "Beta · Pretrain nền",
-      size_mb: 1982.0,
+      is_default: true,
+      status_label: "Sẵn sàng · A100 GPU",
+      size_mb: 2018.4,
       has_fact_bank: false,
       loaded: true,
     });
@@ -41,21 +41,23 @@ function buildPublicModels(gpuActive: boolean) {
     name: "Meiiie 350M v3 · Chặng 6B (SFT v10)",
     short_name: "350M v3 · 6B",
     tier: "free",
-    tier_label: "Mới nhất · 5,46B tok",
-    tagline: gpuActive
-      ? "Bản Chặng 6B (5,46B token sạch + SFT v10 Lõi Khôn & Duyên Ngầm), đang tăng tốc trực tiếp trên Blackwell GPU (tự dự phòng Cloudflare Edge)."
-      : "Bản Chặng 6B (5,46B token sạch + SFT v10 Lõi Khôn & Duyên Ngầm, 86,7% đa lượt đáp ngắn), chạy 24/7 trên Cloudflare Containers.",
+    tier_label: "5,46B tok",
+    tagline:
+      "Thế hệ 350M v3 (5,46B token sạch + SFT v10 Lõi Khôn & Duyên Ngầm, 86,7% đa lượt đáp ngắn), dự phòng 24/7 trên Cloudflare Containers.",
     params_label: "351M · FP16",
-    speed_label: gpuActive ? "Blackwell GPU Turbo" : "Cloudflare Edge",
+    speed_label: "Cloudflare Edge",
     available: true,
-    is_default: true,
+    is_default: !gpuActive,
     status_label: "Sẵn sàng",
     size_mb: 702.3,
     has_fact_bank: false,
     loaded: true,
   });
   return {
-    default_model_id: "meiiie-350m-v3",
+    default_model_id: gpuActive ? "meiiie-1b-v4" : "meiiie-350m-v3",
+    gpu_accelerated: gpuActive,
+    backend_mode: gpuActive ? "a100_gpu" : "cloudflare_edge",
+    consent_required: true,
     models,
     modes: [
       { id: "chat", label: "Trò chuyện", short_label: "Trò chuyện", description: "Hỏi đáp tiếng Việt tự nhiên." },
@@ -63,7 +65,7 @@ function buildPublicModels(gpuActive: boolean) {
       { id: "essay", label: "Viết tản văn", short_label: "Tản văn", description: "Viết tản văn và lời chúc giàu hình ảnh Việt." },
       { id: "continue", label: "Viết tiếp đoạn văn", short_label: "Viết tiếp", description: "Viết nối tiếp từ câu mở đầu của bạn." },
     ],
-    queue: { active: 0, waiting: 0, max_queue: 12 },
+    queue: { active: 0, waiting: 0, max_queue: 64, mode: gpuActive ? "batched_gpu" : "concurrent" },
   };
 }
 
@@ -72,7 +74,7 @@ async function proxyToColabGpu(request: Request, url: URL, gpuBaseUrl: string, b
   const headers = new Headers(request.headers);
   headers.delete("host");
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 6000);
+  const timer = setTimeout(() => ctrl.abort(), 15000);
   try {
     const resp = await fetch(target.toString(), {
       method: request.method,
@@ -86,7 +88,7 @@ async function proxyToColabGpu(request: Request, url: URL, gpuBaseUrl: string, b
       return null;
     }
     const outHeaders = new Headers(resp.headers);
-    outHeaders.set("X-Meiiie-Backend", "colab-blackwell-gpu");
+    outHeaders.set("X-Meiiie-Backend", "colab-a100-gpu");
     return new Response(resp.body, { status: resp.status, statusText: resp.statusText, headers: outHeaders });
   } catch {
     clearTimeout(timer);

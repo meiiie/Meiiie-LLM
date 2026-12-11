@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f7f7f7">
-<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#000000">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0c0c0e">
 <meta name="color-scheme" content="light dark">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -20,11 +20,11 @@
 <link rel="stylesheet" href="/app/network.css">
 <link rel="stylesheet" href="/app/cloud.css">
 <link rel="stylesheet" href="/app/pages.css">
-<link rel="stylesheet" href="/app/workspace.css">
+<link rel="stylesheet" href="/app/workspace.css?v=7">
 <script src="/app/theme.js"></script>
 <script src="/app/aurora/vendor/i18next.min.js"></script>
 <script src="/app/aurora/locales.js"></script>
-<script src="/app/meiiie-bridge.js?v=6"></script>
+<script src="/app/meiiie-bridge.js?v=7"></script>
 <script src="/app/i18n.js"></script>
 <script src="/app/startup.js"></script>
   <script src="/app/md.js"></script><script src="/app/ux.js"></script>
@@ -50,9 +50,9 @@
 <script src="/app/aurora/avatar-motion.js" defer></script>
 <script src="/app/app.js?v=5" defer></script>
 <link rel="stylesheet" href="/app/aurora/localization.css">
-<link rel="stylesheet" href="/app/aurora/experience.css">
-<link rel="stylesheet" href="/app/aurora/chat.css">
-<link rel="stylesheet" href="/app/meiiie-overrides.css?v=5">
+<link rel="stylesheet" href="/app/aurora/experience.css?v=7">
+<link rel="stylesheet" href="/app/aurora/chat.css?v=7">
+<link rel="stylesheet" href="/app/meiiie-overrides.css?v=7">
 </head>
 <body>
 <button type="button" class="workspace-skip" id="workspaceSkip">Đi đến nội dung</button>
@@ -112,7 +112,7 @@
     <div class="scroll" id="messages"></div>
     <button class="jump hidden" id="jumpBtn" type="button" aria-label="Xuống tin mới nhất"></button>
     <section id="uploadQueue" class="upload-queue hidden" aria-label="Ảnh chờ tải lên"></section>
-    <div class="composer-model"><button type="button" id="composerAI" data-noi18n aria-label="Chọn AI cho bot" aria-haspopup="dialog" aria-controls="extSheet"></button><button type="button" id="meiiieClearBtn" hidden aria-label="Làm mới phiên trò chuyện" title="Xóa lịch sử phiên hiện tại để Meiiie bắt đầu lại sạch sẽ">↻ Làm mới phiên</button><button type="button" id="composerStop" hidden aria-label="Dừng">Dừng</button></div>
+    <div class="composer-model"><button type="button" id="composerAI" data-noi18n aria-label="Chọn AI cho bot" aria-haspopup="dialog" aria-controls="extSheet"></button><button type="button" id="meiiieTermsBtn" aria-label="Điều khoản dữ liệu huấn luyện" title="Xem điều khoản sử dụng dữ liệu hội thoại">Điều khoản dữ liệu</button><button type="button" id="meiiieClearBtn" hidden aria-label="Làm mới phiên trò chuyện" title="Xóa lịch sử phiên hiện tại để Meiiie bắt đầu lại sạch sẽ">↻ Làm mới phiên</button><button type="button" id="composerStop" hidden aria-label="Dừng">Dừng</button></div>
     <form class="composer" id="composer">
       <div class="ask">
         <button type="button" class="fab plus" id="plusBtn" aria-label="Thêm" aria-haspopup="menu"></button>

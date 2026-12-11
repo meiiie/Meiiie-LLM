@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections import deque
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -12,6 +13,7 @@ import threading
 import time
 from typing import Any
 
+import httpx
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, PlainTextResponse, Response, StreamingResponse
@@ -24,9 +26,11 @@ from meiiie.web_chat.engine import MeiiieChatEngine, ROOT_DIR, STARTER_PROMPTS, 
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 AURORA_DIR = Path(__file__).resolve().parent / "aurora_app"
-PUBLIC_MAX_QUEUE = 12
-PUBLIC_RPM_PER_IP = 18
+PUBLIC_MAX_QUEUE = 64
+PUBLIC_MAX_CONCURRENT = max(1, int(os.environ.get("MEIIIE_MAX_CONCURRENT", "32")))
+PUBLIC_RPM_PER_IP = 30
 PUBLIC_MAX_HISTORY_MSGS = 16
+GPU_BACKEND_MODEL_IDS = {"meiiie-1b-v4"}
 
 
 def _client_ip(request: Request) -> str:
@@ -49,6 +53,9 @@ def create_app(
     engine: MeiiieChatEngine | None = None,
     db_path: Path | None = None,
     votes_path: Path | None = None,
+    consent_log_path: Path | None = None,
+    gpu_backend_url: str | None = None,
+    gpu_backend_token: str | None = None,
     default_plan: str = "free",
 ) -> Starlette:
     chat_store = store or ChatStore(
@@ -57,9 +64,55 @@ def create_app(
         default_plan=default_plan,
     )
     chat_engine = engine or MeiiieChatEngine()
-    public_gen_sem = asyncio.Semaphore(1)
+    resolved_gpu_url = (
+        gpu_backend_url if gpu_backend_url is not None else os.environ.get("MEIIIE_GPU_BACKEND_URL", "")
+    ).strip().rstrip("/")
+    resolved_gpu_token = (
+        gpu_backend_token if gpu_backend_token is not None else os.environ.get("MEIIIE_GPU_BACKEND_TOKEN", "")
+    ).strip()
+    resolved_consent_log = consent_log_path or Path(
+        os.environ.get("MEIIIE_CONSENT_LOG_PATH", str(ROOT_DIR / "runs" / "consented_public_chats.jsonl"))
+    )
+    consent_log_lock = threading.Lock()
+    public_gen_sem = asyncio.Semaphore(PUBLIC_MAX_CONCURRENT)
     public_queue_state = {"active": 0, "waiting": 0}
     public_ip_hits: dict[str, deque[float]] = {}
+
+    def _append_consented_chat(
+        *,
+        model_id: str,
+        mode_id: str,
+        messages: list[dict[str, str]],
+        reply: str,
+        prompt_tokens: int,
+        completion_tokens: int,
+        tokens_per_sec: float,
+        backend: str,
+        stop_reason: str,
+    ) -> None:
+        if not reply or stop_reason == "safety_guard":
+            return
+        record = {
+            "ts": datetime.now(timezone.utc).isoformat(),
+            "consent_version": "v1",
+            "model_id": model_id,
+            "mode": mode_id,
+            "backend": backend,
+            "messages": messages,
+            "reply": reply,
+            "prompt_tokens": int(prompt_tokens),
+            "completion_tokens": int(completion_tokens),
+            "tokens_per_sec": float(tokens_per_sec),
+            "stop_reason": stop_reason,
+        }
+        try:
+            resolved_consent_log.parent.mkdir(parents=True, exist_ok=True)
+            line = json.dumps(record, ensure_ascii=False) + "\n"
+            with consent_log_lock:
+                with resolved_consent_log.open("a", encoding="utf-8") as fh:
+                    fh.write(line)
+        except Exception:
+            pass
 
     def _check_public_ip_limit(ip: str) -> tuple[bool, int]:
         now = time.monotonic()
@@ -96,7 +149,8 @@ def create_app(
                 "ok": True,
                 "app": APP_NAME,
                 "version": APP_VERSION,
-                "device": str(getattr(chat_engine, "device", "cpu")),
+                "device": "a100_gpu" if resolved_gpu_url else str(getattr(chat_engine, "device", "cpu")),
+                "gpu_accelerated": bool(resolved_gpu_url),
                 "default_model_id": chat_engine.default_model_id(),
                 "models_available": sum(1 for m in models if m["available"]),
                 "models_loaded": [m["id"] for m in models if m.get("loaded")],
@@ -454,10 +508,14 @@ def create_app(
                 "models": chat_engine.list_models(),
                 "default_model_id": chat_engine.default_model_id(),
                 "modes": chat_engine.list_modes(),
+                "gpu_accelerated": bool(resolved_gpu_url),
+                "backend_mode": "a100_gpu" if resolved_gpu_url else "local_cpu",
+                "consent_required": True,
                 "queue": {
                     "active": public_queue_state["active"],
-                    "waiting": public_queue_state["waiting"],
+                    "waiting": 0,
                     "max_queue": PUBLIC_MAX_QUEUE,
+                    "mode": "batched_gpu" if resolved_gpu_url else "concurrent",
                 },
             }
         )
@@ -502,6 +560,7 @@ def create_app(
         if mode_id not in WRITING_MODES:
             mode_id = "chat"
         fact_bank_enabled = bool(body.get("fact_bank_enabled", True))
+        consent_training = bool(body.get("consent_training", False))
 
         try:
             model_spec = chat_engine.get_model_spec(model_id)
@@ -510,35 +569,23 @@ def create_app(
         if not model_spec.available:
             model_spec = chat_engine.get_model_spec(chat_engine.default_model_id())
 
-        if public_queue_state["waiting"] >= PUBLIC_MAX_QUEUE:
+        if public_queue_state["active"] >= PUBLIC_MAX_QUEUE:
             return JSONResponse(
                 {
-                    "error": "Máy chủ demo đang có nhiều người dùng cùng lúc. Vui lòng thử lại sau vài giây nhé.",
-                    "code": "queue_full",
+                    "error": "Máy chủ đang xử lý rất nhiều yêu cầu đồng thời. Vui lòng thử lại sau giây lát nhé.",
+                    "code": "busy",
                 },
                 status_code=503,
             )
 
         mode_spec = WRITING_MODES[mode_id]
         max_new_tokens = min(mode_spec.max_new_tokens, 256)
+        use_remote_gpu = bool(resolved_gpu_url and model_spec.id in GPU_BACKEND_MODEL_IDS)
 
         async def public_event_stream():
-            public_queue_state["waiting"] += 1
-            pos = public_queue_state["waiting"] + public_queue_state["active"]
             acquired = False
             cancel_event = threading.Event()
             try:
-                if public_queue_state["active"] > 0 or public_queue_state["waiting"] > 1:
-                    yield _sse(
-                        "queue",
-                        {
-                            "position": pos,
-                            "active": public_queue_state["active"],
-                            "waiting": public_queue_state["waiting"],
-                            "message": f"Đang có người dùng trước bạn (vị trí #{pos} trong hàng đợi)…",
-                        },
-                    )
-
                 while not acquired:
                     if await request.is_disconnected():
                         return
@@ -548,8 +595,75 @@ def create_app(
                     except asyncio.TimeoutError:
                         yield ": keepalive\n\n"
 
-                public_queue_state["waiting"] = max(0, public_queue_state["waiting"] - 1)
                 public_queue_state["active"] += 1
+
+                if use_remote_gpu:
+                    headers = {"Content-Type": "application/json", "Accept": "text/event-stream"}
+                    if resolved_gpu_token:
+                        headers["X-Meiiie-Token"] = resolved_gpu_token
+                    remote_ok = False
+                    remote_done_payload: dict[str, Any] | None = None
+                    try:
+                        timeout = httpx.Timeout(connect=10.0, read=120.0, write=15.0, pool=15.0)
+                        async with httpx.AsyncClient(timeout=timeout) as client:
+                            async with client.stream(
+                                "POST",
+                                f"{resolved_gpu_url}/v1/stream",
+                                headers=headers,
+                                json={
+                                    "messages": history,
+                                    "model_id": model_spec.id,
+                                    "mode": mode_id,
+                                    "max_new_tokens": max_new_tokens,
+                                    "fact_bank_enabled": fact_bank_enabled,
+                                },
+                            ) as resp:
+                                if resp.status_code == 200:
+                                    remote_ok = True
+                                    buf = ""
+                                    async for chunk in resp.aiter_text():
+                                        if await request.is_disconnected():
+                                            return
+                                        if not chunk:
+                                            continue
+                                        buf += chunk
+                                        while "\n\n" in buf:
+                                            block, buf = buf.split("\n\n", 1)
+                                            if not block.strip():
+                                                continue
+                                            if block.strip().startswith(":"):
+                                                yield block + "\n\n"
+                                                continue
+                                            ev_name = "message"
+                                            data_lines: list[str] = []
+                                            for ln in block.split("\n"):
+                                                if ln.startswith("event:"):
+                                                    ev_name = ln[6:].strip()
+                                                elif ln.startswith("data:"):
+                                                    data_lines.append(ln[5:].strip())
+                                            if ev_name == "done" and data_lines:
+                                                try:
+                                                    remote_done_payload = json.loads("\n".join(data_lines))
+                                                except Exception:
+                                                    remote_done_payload = None
+                                            yield block + "\n\n"
+                    except Exception:
+                        remote_ok = False
+
+                    if remote_ok:
+                        if consent_training and remote_done_payload:
+                            _append_consented_chat(
+                                model_id=model_spec.id,
+                                mode_id=mode_id,
+                                messages=history,
+                                reply=str(remote_done_payload.get("content") or "").strip(),
+                                prompt_tokens=int(remote_done_payload.get("prompt_tokens", 0)),
+                                completion_tokens=int(remote_done_payload.get("completion_tokens", 0)),
+                                tokens_per_sec=float(remote_done_payload.get("tokens_per_sec", 0.0)),
+                                backend="a100_batched_gpu",
+                                stop_reason=str(remote_done_payload.get("stop_reason", "stop")),
+                            )
+                        return
 
                 yield _sse(
                     "meta",
@@ -598,15 +712,32 @@ def create_app(
                         if text:
                             yield _sse("delta", {"text": text})
                     elif kind == "done":
+                        final_reply = item.get("content", "").strip()
+                        p_toks = int(item.get("prompt_tokens", 0))
+                        c_toks = int(item.get("completion_tokens", 0))
+                        tps = float(item.get("tokens_per_sec", 0.0))
+                        stop_reason = str(item.get("stop_reason", "stop"))
+                        if consent_training:
+                            _append_consented_chat(
+                                model_id=model_spec.id,
+                                mode_id=mode_id,
+                                messages=history,
+                                reply=final_reply,
+                                prompt_tokens=p_toks,
+                                completion_tokens=c_toks,
+                                tokens_per_sec=tps,
+                                backend="local_fallback",
+                                stop_reason=stop_reason,
+                            )
                         yield _sse(
                             "done",
                             {
-                                "content": item.get("content", "").strip(),
-                                "prompt_tokens": int(item.get("prompt_tokens", 0)),
-                                "completion_tokens": int(item.get("completion_tokens", 0)),
+                                "content": final_reply,
+                                "prompt_tokens": p_toks,
+                                "completion_tokens": c_toks,
                                 "latency_ms": int(item.get("latency_ms", 0)),
-                                "tokens_per_sec": float(item.get("tokens_per_sec", 0.0)),
-                                "stop_reason": item.get("stop_reason", "stop"),
+                                "tokens_per_sec": tps,
+                                "stop_reason": stop_reason,
                                 "metadata": item.get("metadata") or {},
                                 "model_id": model_spec.id,
                                 "model_name": model_spec.name,
@@ -622,8 +753,6 @@ def create_app(
                 if acquired:
                     public_queue_state["active"] = max(0, public_queue_state["active"] - 1)
                     public_gen_sem.release()
-                else:
-                    public_queue_state["waiting"] = max(0, public_queue_state["waiting"] - 1)
 
         return StreamingResponse(
             public_event_stream(),

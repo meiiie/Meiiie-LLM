@@ -4,30 +4,31 @@
   --workspace-rail: 64px;
   --workspace-sidebar: 288px;
   --workspace-context: 0px;
-  --workspace-accent: #32675c;
-  --workspace-accent-soft: #e7eeea;
-  --workspace-panel: color-mix(in srgb, var(--bg) 70%, var(--card));
+  --workspace-accent: #111113;
+  --workspace-accent-soft: #f2f2f5;
+  --workspace-panel: #fafafa;
   --w-semi: 600;
 }
 :root:not([data-theme]), [data-theme="light"] {
-  --na-bg: #fcfcfa;
+  --na-bg: #ffffff;
   --na-bg-raised: #ffffff;
-  --na-bg-sunken: #f0f1ed;
-  --na-fg: #242823;
-  --na-fg-muted: #626960;
-  --na-line: #e6e9e2;
-  --na-line-strong: #cbd2c8;
+  --na-bg-sunken: #f5f5f7;
+  --na-fg: #111113;
+  --na-fg-muted: #66666e;
+  --na-line: #ececef;
+  --na-line-strong: #d8d8de;
 }
 [data-theme="dark"] {
-  --na-bg: #171b19;
-  --na-bg-raised: #1d2320;
-  --na-bg-sunken: #252d28;
-  --na-fg: #edf1eb;
-  --na-fg-muted: #a4b0a7;
-  --na-line: #303b33;
-  --na-line-strong: #526255;
-  --workspace-accent: #9fcab6;
-  --workspace-accent-soft: #263b31;
+  --na-bg: #0c0c0e;
+  --na-bg-raised: #141417;
+  --na-bg-sunken: #1d1d22;
+  --na-fg: #f4f4f6;
+  --na-fg-muted: #9898a2;
+  --na-line: #27272e;
+  --na-line-strong: #3a3a44;
+  --workspace-accent: #f4f4f6;
+  --workspace-accent-soft: #23232a;
+  --workspace-panel: #111114;
 }
 [data-theme="gold"] { --workspace-accent: #dcc394; --workspace-accent-soft: #332e22; }
 [data-theme="blue"] { --workspace-accent: #2a6591; --workspace-accent-soft: #e4eef5; }
@@ -81,8 +82,8 @@
 .workspace-empty-state { text-align: center; padding: 48px 20px; max-width: 480px; margin: auto; }
 .workspace-empty-state h3 { font-size: 20px; font-weight: 500; }
 .workspace-empty-state p { color: var(--mute); font-size: 14px; line-height: 1.8; }
-.workspace-palette { width: min(580px, calc(100vw - 24px)); max-height: min(600px, calc(100dvh - 48px)); padding: 0; margin: 12dvh auto auto; border: 1px solid var(--line); border-radius: 18px; background: var(--card); color: var(--ink); box-shadow: 0 24px 90px #15281c30; overflow: hidden; }
-.workspace-palette::backdrop { background: #14231b55; backdrop-filter: blur(5px); }
+.workspace-palette { width: min(580px, calc(100vw - 24px)); max-height: min(600px, calc(100dvh - 48px)); padding: 0; margin: 12dvh auto auto; border: 1px solid var(--line); border-radius: 18px; background: var(--card); color: var(--ink); box-shadow: 0 24px 90px rgba(17, 17, 19, 0.16); overflow: hidden; }
+.workspace-palette::backdrop { background: rgba(17, 17, 19, 0.36); backdrop-filter: blur(6px); }
 .workspace-palette header { display: flex; gap: 12px; align-items: center; padding: 16px 20px; border-bottom: 1px solid var(--line); }
 .workspace-palette h2 { flex: 1; margin: 0; font-size: 14px; font-weight: 600; }
 .workspace-palette header button { min-width: 44px; min-height: 36px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); font-size: 11px; color: var(--mute); }
@@ -156,7 +157,7 @@
   #thread .msg.mine { background: var(--sunk); color: var(--ink); padding: 12px 18px; border-radius: 16px 16px 4px 16px; }
   #thread .message-item { margin-bottom: 20px; }
   #thread .composer { margin: 0; padding: 12px max(28px, calc((100% - 780px) / 2)) 28px; background: var(--bg); gap: 10px; }
-  #thread .ask { background: var(--card); border: 1px solid var(--line-2); border-radius: 18px; box-shadow: 0 3px 12px #18362006; }
+  #thread .ask { background: var(--card); border: 1px solid var(--line-2); border-radius: 18px; box-shadow: 0 2px 12px rgba(17, 17, 19, 0.04); }
   #thread .ask:focus-within { border-color: var(--workspace-accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--workspace-accent) 10%, transparent); }
   #thread .composer textarea { font-size: 14px; }
   #thread .composer > .round { background: transparent; box-shadow: none; border: 1px solid var(--line); }

@@ -1,64 +1,85 @@
 <div align="center">
-  <img src="publish/brand/neko-peek-icon-256.png" alt="Meiiie · Neko Core" width="124" />
-  <h1>Meiiie</h1>
-  <p><b>Pure From-Scratch Vietnamese Language Models &amp; Open Evaluation Harness</b><br/>Built by <b>Neko Core</b> (<a href="https://github.com/meiiie">github.com/meiiie</a>)</p>
+  <img src="publish/brand/neko-peek-icon-256.png" alt="Meiiie · Neko Core" width="120" />
+  <h1>Meiiie-1B v4</h1>
+  <p><b>Pure From-Scratch Vietnamese Language Models, Open Evaluation Harness &amp; Batched CUDA-Graph Web Chat</b><br/>Built by <b>Neko Core</b> (<a href="https://github.com/meiiie/Meiiie-LLM">github.com/meiiie/Meiiie-LLM</a>)</p>
 
   <p>
-    <a href="https://meiiie.holilihu.online"><img src="https://img.shields.io/badge/Live%20Demo-meiiie.holilihu.online-1767c4?logo=cloudflare" alt="Live Demo"/></a>
-    <a href="https://huggingface.co/hacamy123456/Meiiie-350M-v3"><img src="https://img.shields.io/badge/Weights-Meiiie--350M--v3-ffd21e?logo=huggingface" alt="Hugging Face Weights"/></a>
-    <a href="docs/blog_meiiie_350m_from_scratch_vi_en.md"><img src="https://img.shields.io/badge/Report-Technical%20Blog-b84a27" alt="Technical Report"/></a>
-    <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache%202.0-1f6f4a" alt="Apache 2.0"/></a>
-    <img src="https://img.shields.io/badge/Params-350.99M-blue" alt="350.99M Params"/>
-    <img src="https://img.shields.io/badge/Tokens-3.96B%20Unique%20VN-purple" alt="3.96B Tokens"/>
+    <a href="https://meiiie.holilihu.online"><img src="https://img.shields.io/badge/Live%20Demo-meiiie.holilihu.online-111113?logo=cloudflare" alt="Live Demo"/></a>
+    <a href="https://huggingface.co/hacamy123456/Meiiie-1B-v4"><img src="https://img.shields.io/badge/HuggingFace-Meiiie--1B--v4-ffd21e?logo=huggingface" alt="Hugging Face Weights"/></a>
+    <a href="paper/meiiie_1b_v4_technical_report_vi.pdf"><img src="https://img.shields.io/badge/Paper-Vietnamese%20PDF%20Report-b55d8f" alt="Technical Report PDF"/></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache%202.0-2d6a4f" alt="Apache 2.0"/></a>
+    <img src="https://img.shields.io/badge/Params-991.05M-111113" alt="991.05M Params"/>
+    <img src="https://img.shields.io/badge/Tokens-25.01B%20From%20Scratch-6b4c9a" alt="25.01B Tokens"/>
   </p>
 </div>
+
+<p align="center">
+  <img src="publish/hf_model_card_1b_v4/assets/meiiie_1b_v4_anthropic_benchmark_card.png" alt="Meiiie-1B v4 Vietnamese Benchmark Card" width="100%" />
+</p>
 
 ---
 
 ## Overview
 
-**Meiiie** is an open-source research and engineering effort to train compact, natural Vietnamese language models **100% from random initialization** under a frugal indie GPU budget. Every component—tokenizer (`VN-BPE-32768-v2`), architecture (`MeiiieV2`), optimizer (`NorMuon`), streaming zero-leak data pipeline, deterministic prosody & naturalness verifiers, unforgiving evaluation harness (`Benchmark v3`), and local CPU web chat interface—is built in the open and verified end-to-end.
+**Meiiie** is an open-source research and engineering effort to train compact, natural Vietnamese language models **100% from random initialization** under a frugal indie GPU budget. Every component, including our Vietnamese tokenizer (`VN-BPE-32768-v2`), architecture (`MeiiieV2`), optimizer (`NorMuon`), Elastic Persistent MuLoCo multi-GPU trainer, deterministic prosody and naturalness verifiers, 7-model public Vietnamese evaluation harness, and pure-white continuous-batching web chat interface, is engineered and audited in the open.
 
-## Key Engineering Pillars
+## Key Engineering Highlights (`Meiiie-1B v4`)
 
-1. **Compact 2026 Small-LM Architecture (`meiiie/model.py`):** `48L × 768` (`350.99M` params), `GQA (12/4)`, `SwiGLU`, `SmearGate`, `Canon-4`, `Block AttnRes (block=8)`, `Value Residual`, `QK-Norm`, `Engram-65,536` $O(1)$ lexical memory table, `logit_softcap=30.0`, and `NorMuon` + `AdamW` optimization.
-2. **Function-Preserving Zero-Spike Growth (`160M -> 351M`):** Depth doubling (`24L -> 48L`) and Engram expansion (`16k -> 65k`) verified at `ΔCE = 0.0` and `max_logit_diff = 0.0` prior to continued pretraining.
-3. **Zero-Shortcut Data Pipeline (`meiiie/stream_pack_vn_corpus.py`, `meiiie/build_sft_v8.py`):**
-   - Hash-based train/eval splitting *before* exact deduplication (`train_eval_overlap = 0`).
-   - 8-way parallel streaming filter (`FineWeb2 + FinePDFs + Wikipedia VI`) that purged **`1,094,530` junk documents** (`88,626` gambling/adult spam, `34,408` AI-slop, `52,722` OCR fragments, `77` frozen benchmark leaks) to pack `2.001B` clean Stage 6A tokens (`3.96B` total unique tokens).
-   - `SFT v8.2` purged `9,875` shortcut/stub/echo/duplicate rows and blocked `223` semantic near-paraphrase leaks against held-out benchmarks.
-4. **Unforgiving Evaluation & Verification (`meiiie/benchmark_v3.py`, `meiiie/prosody.py`, `meiiie/vn_naturalness_gate.py`):**
-   - Deterministic classical Vietnamese Lục Bát prosody checker (`prosody.py`).
-   - Vietnamese human-vs-AI naturalness detector (`0.8959` held-out ROC-AUC).
-   - `Benchmark v3`: 50 held-out everyday causal science questions (core-mechanism graded), 30 4-turn casual short-ack anti-relapse conversations, and 20 strict 4-line Lục Bát chat prompts.
-5. **CPU-First Consumer Web Chat (`meiiie/web_chat/`):** Runs `Meiiie-350M-v3` (`702.3 MB` FP16) at **7.3–8.1 tok/s** on consumer CPUs with KV-cache SSE streaming, SQLite conversation history, automatic Lục Bát meter inspection, and zero GPU requirement.
+1. **Pure From-Scratch 1B Architecture (`meiiie/model.py`):** `991.05M` dense parameters (`20L × 2,048`, `ffn = 5,632` SwiGLU), `GQA (16/4)`, `QK-Norm`, `SmearGate`, `Canon-4`, `Block AttnRes (block = 4)`, `Value Residual`, `Engram-65,536` O(1) bigram memory table, `4,096` context, and `NorMuon` + `AdamW` across **25.01B pretraining tokens** (`95,367` steps).
+2. **Authentic Vietnamese Language Craft (7-Model Blackwell 96 GB Audit):**
+   - **`#1/7` Unseen Vietnamese Literary Prose BPB (`0.704`)** and **`#1/7` Vietnamese History BPB (`0.426`)**, outperforming `PhoGPT-4B-Chat` (`0.782` / `0.481`), `Sailor2-1B-Chat` (`0.976` / `0.524`), `SeaLLMs-v3-1.5B` (`1.205` / `0.667`), and `Qwen3.5-4B` (`1.092` / `0.526`).
+   - **Beats `Qwen3.5-4B` (4.2x larger, multi-trillion tokens)** on **Unseen Vietnamese News BPB (`0.702` vs `0.729`)** and **Vietnamese Literary Soul (`83.3%` vs `50.0%`)**, and matches `Qwen3.5-4B` on **Unseen Combined Vietnamese Wiki + News BPB (`0.718` vs `0.717`)**.
+   - **Beats `PhoGPT-4B` (`32.5%`), `Sailor2-1B` (`31.0%`), `Meiiie-350M v3` (`27.5%`), and `Qwen3.5-0.8B` (`26.0%`)** on **VIVID Vietnamese Idioms (`N = 200`: `33.0% ± 3.3%`)**.
+   - **Tied #1 Vietnamese Tokenizer Density (`5.15 bytes/token` = `194.2 tok/1KB`)**, cutting Vietnamese token count by `14.5%` versus `Sailor2-1B` / `SeaLLMs-v3-1.5B` (`4.50 B/tok`).
+3. **High-Throughput Continuous-Batching CUDA-Graph Serving (`meiiie/web_chat/gpu_batch_engine.py`):**
+   - Preallocates static BF16 KV and Canon/Smear/Engram state pools for **24 concurrent streaming users** in only **`4.00 GB / 79.25 GB` VRAM** on A100 80 GB (`0/12` greedy parity mismatches vs. single-request `forward_step`).
+   - Delivers **`79.3 tok/s`** for 1 user (`124.9 ms` TTFT) and scales smoothly to **`258.7 aggregate tok/s` across 24 simultaneous users** with zero serial queue waiting.
+   - Pure editorial white UI (`#FFFFFF`), first-visit anonymized training-data consent modal, and live fallback to local CPU.
+4. **Scientific Integrity & `Meiiie v5` Pre-Flight (`research/36..38`):**
+   - We honestly disclose where 1B from-scratch models still lag (`VMLU 23.9%`, `Global-MMLU-vi 23.7%`, zero-shot sentiment/NLI prior bias, and Vietnamese deictic role binding).
+   - `Meiiie v5` locks in **`Neko-TriGauge`** with **Coalesced Triton `Partial-Gauge-GDN v2`** (`4.97x` faster than FlashAttention-2 at 32K), **`VN-Clean1D-32k`** tokenizer, and **`Zero-Init ISE` Role-Segment Embedding**.
+
+---
+
+## Honest 7-Model Public Vietnamese Evaluation Summary
+
+Evaluated identically in BF16 on 1× NVIDIA RTX PRO 6000 Blackwell (96 GB). Full methodology, confidence intervals, and raw error analysis are published in [paper/meiiie_1b_v4_technical_report_vi.pdf](paper/meiiie_1b_v4_technical_report_vi.pdf).
+
+| Model | Params / Origin | Prose BPB (↓) | News BPB (↓) | Overall Unseen BPB (↓) | Density (↑) | Literary Soul (↑) | VIVID Idioms (↑) | Suite-28 (↑) | VMLU (↑) |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| **`Meiiie-1B v4`** | **`0.99B` · 25B scratch** | **`0.704`** | **`0.702`** | **`0.718`** | **`5.15 B/tok`** | **`83.3%`** | **`33.0%`** | **`38.5%`* (`32.3%` greedy)** | `23.9%` |
+| `Meiiie-350M v3` | `0.35B` · 5.5B scratch | `0.931` | `0.744` | `0.758` | `5.15 B/tok` | `50.0%` | `27.5%` | `4.2%` | `28.0%` |
+| `PhoGPT-4B-Chat` | `3.69B` · 100B+ scratch | `0.782` | `0.569` | `0.592` | `5.15 B/tok` | `83.3%` | `32.5%` | `4.2%` | `28.2%` |
+| `Sailor2-1B-Chat` | `0.99B` · 500B+ CPT | `0.976` | `0.670` | `0.706` | `4.50 B/tok` | `50.0%` | `31.0%` | `16.7%` | `35.5%` |
+| `SeaLLMs-v3-1.5B` | `1.54B` · Multi-T CPT | `1.205` | `0.784` | `0.803` | `4.50 B/tok` | `33.3%` | `36.0%` | `31.3%` | `48.0%` |
+| `Qwen3.5-0.8B` | `0.75B` · Multi-T | `1.493` | `0.927` | `0.913` | `4.89 B/tok` | `50.0%` | `26.0%` | `40.6%` | `41.0%` |
+| `Qwen3.5-4B` *(ref)* | `4.21B` · Multi-T | `1.092` | `0.729` | `0.717` | `4.89 B/tok` | `50.0%` | `34.5%` | `79.2%` | `66.5%` |
+
+---
 
 ## Quickstart
 
 ```bash
 git clone https://github.com/meiiie/Meiiie-LLM.git
 cd Meiiie-LLM
-pip install torch tokenizers starlette uvicorn huggingface_hub numpy psutil
+pip install torch tokenizers starlette uvicorn httpx huggingface_hub numpy psutil
 
-# Download Meiiie-350M-v3 (Stage 6A + SFT v8.2 · 702.3 MB FP16) from Hugging Face
-python -c "from huggingface_hub import hf_hub_download; hf_hub_download('hacamy123456/Meiiie-350M-v3', 'meiiie_350m_v3_stage6a_sft_v8_compact_fp16.pt', local_dir='runs/meiiie_350m_v3')"
+# Download Meiiie-1B v4 (2.12 GB BF16) from Hugging Face
+python -c "from huggingface_hub import hf_hub_download; hf_hub_download('hacamy123456/Meiiie-1B-v4', 'meiiie_1b_v4_final.pt', local_dir='runs')"
 
-# Launch local Vietnamese Web Chat at http://127.0.0.1:8765
-python -m meiiie.web_chat --host 127.0.0.1 --port 8765 --plan local
+# Launch pure-white Vietnamese Web Chat at http://127.0.0.1:8765
+python -m meiiie.web_chat --host 127.0.0.1 --port 8765 --plan free
+
+# Or launch the 24-slot CUDA-Graph continuous-batching GPU server
+python -m meiiie.web_chat.gpu_server --checkpoint runs/meiiie_1b_v4_final.pt --host 0.0.0.0 --port 8780 --max-slots 24 --warmup
 ```
 
-## Honest Results & Roadmap
+## Documentation & Release Artifacts
 
-| Milestone | Unique Tokens | Short-Ack Multi-Turn (30) | Causal Science (50) | Strict Lục Bát (20) |
-|---|---:|---:|---:|---:|
-| `Meiiie-350M-v3 (SFT v7)` | 1.96B | 2/30 (6.7%) | 4/50 (8.0%) | 0/20 |
-| **`Meiiie-350M-v3 · Stage 6A (SFT v8.2)`** | **3.96B** | **10/30 (33.3%)** | **3/50 (6.0%)** | **0/20** |
-
-**Next Steps:**
-- **Stage 6B (`VN-Edu`):** Replace general news web tokens with textbook-dense Vietnamese STEM/educational corpora (`vn_edu_scorer.py`) + upsampled Wikipedia/Wikibooks.
-- **RLVR (`Dr.GRPO-RSI` + `prosody.py`):** Deterministic reinforcement learning for strict 4-line Lục Bát verse compliance and verifiable Vietnamese reasoning.
-
-Read the full engineering post-mortem in [docs/blog_meiiie_350m_from_scratch_vi_en.md](docs/blog_meiiie_350m_from_scratch_vi_en.md) and the full model card on [Hugging Face](https://huggingface.co/hacamy123456/Meiiie-350M-v3).
+- **Vietnamese Technical Report (PDF):** [paper/meiiie_1b_v4_technical_report_vi.pdf](paper/meiiie_1b_v4_technical_report_vi.pdf)
+- **Hugging Face Release Bundle (`Meiiie-1B v4`):** [publish/hf_model_card_1b_v4/README.md](publish/hf_model_card_1b_v4/README.md)
+- **Research Library (`38` technical memos):** [research/INDEX.md](research/INDEX.md)
+- **Automated Test Suite:** `py -m pytest tests/ -q`
 
 ## License
 

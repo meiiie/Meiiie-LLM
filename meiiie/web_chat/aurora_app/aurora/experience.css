@@ -33,7 +33,7 @@
 #list .feat .badge { width: 11px; height: 11px; right: 1px; bottom: 2px; border-radius: 50%; box-shadow: 0 0 0 2px var(--card); }
 .feat { position: relative; border-radius: 12px; transition: background-color 160ms ease; }
 .feat:hover, .feat:focus-visible { background: var(--sunk); }
-.feat-preview { position: fixed; z-index: 80; width: 250px; max-width: calc(100vw - 24px); padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--ink); box-shadow: 0 8px 24px #15281c18; text-align: left; font-size: 14px; line-height: 1.45; }
+.feat-preview { position: fixed; z-index: 80; width: 250px; max-width: calc(100vw - 24px); padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--ink); box-shadow: 0 8px 24px rgba(17, 17, 19, 0.10); text-align: left; font-size: 14px; line-height: 1.45; }
 .feat-preview b { display: block; font-size: 16px; font-weight: 550; margin-bottom: 4px; }
 .feat-preview span { color: var(--mute); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .workspace-result-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }

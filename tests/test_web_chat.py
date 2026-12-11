@@ -422,3 +422,63 @@ def test_vocative_self_greeting_anti_echo_guard() -> None:
     assert picked == minh_id
 
 
+def test_pure_white_ui_consent_logging_and_zero_queue(tmp_path: Path) -> None:
+    from meiiie.web_chat.app import AURORA_DIR, PUBLIC_MAX_CONCURRENT
+    from meiiie.web_chat.gpu_batch_engine import BATCH_BUCKETS, _pick_bucket
+
+    # 1. Pure editorial white UI: zero legacy greenish hex tokens in workspace.css or meiiie-overrides.css
+    ws_css = (AURORA_DIR / "workspace.css").read_text(encoding="utf-8")
+    ov_css = (AURORA_DIR / "meiiie-overrides.css").read_text(encoding="utf-8")
+    for banned_green in ("#32675c", "#e7eeea", "#171b19", "#15281c", "#183620", "#9fcab6"):
+        assert banned_green not in ws_css, f"Green tint leaked in workspace.css: {banned_green}"
+        assert banned_green not in ov_css, f"Green tint leaked in meiiie-overrides.css: {banned_green}"
+    assert "#ffffff" in ov_css.lower()
+
+    # 2. Training-data consent modal and Meiiie-1B v4 hero wired in frontend bridge
+    bridge_js = (AURORA_DIR / "meiiie-bridge.js").read_text(encoding="utf-8")
+    assert "meiiie.training_consent.v1" in bridge_js
+    assert "consent_training" in bridge_js
+    assert "meiiie-1b-v4" in bridge_js
+    assert "Đang chờ lượt trên CPU" not in bridge_js
+
+    # 3. High concurrency (no single-user serial bottleneck) & anonymized consent logging
+    assert PUBLIC_MAX_CONCURRENT >= 8
+    assert _pick_bucket(1, BATCH_BUCKETS, 24) == 1
+    assert _pick_bucket(5, BATCH_BUCKETS, 24) == 8
+    assert _pick_bucket(24, BATCH_BUCKETS, 24) == 24
+
+    consent_log = tmp_path / "consented_chats.jsonl"
+    store = ChatStore(db_path=tmp_path / "c.sqlite3", votes_jsonl_path=tmp_path / "v.jsonl", default_plan="free")
+    app = create_app(store=store, engine=_StubEngine(), consent_log_path=consent_log, gpu_backend_url="")
+    client = TestClient(app)
+
+    pm = client.get("/api/public/models").json()
+    assert pm["consent_required"] is True
+    assert pm["queue"]["waiting"] == 0
+    assert pm["queue"]["max_queue"] >= 32
+
+    # Without consent_training=True -> MUST NOT write to consent log
+    r_no = client.post(
+        "/api/public/chat/stream",
+        json={"messages": [{"role": "user", "content": "Xin chào không lưu"}], "consent_training": False},
+    )
+    assert r_no.status_code == 200
+    assert not consent_log.exists()
+
+    # With consent_training=True -> writes clean anonymized JSONL record (zero IP/PII!)
+    r_yes = client.post(
+        "/api/public/chat/stream",
+        json={"messages": [{"role": "user", "content": "Xin chào có đồng ý"}], "consent_training": True},
+    )
+    assert r_yes.status_code == 200
+    ev_names = [e[0] for e in _parse_sse(r_yes.text)]
+    assert "queue" not in ev_names
+    assert "done" in ev_names
+    rows = [json.loads(ln) for ln in consent_log.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    assert len(rows) == 1
+    assert rows[0]["consent_version"] == "v1"
+    assert "ip" not in rows[0] and "client_ip" not in rows[0]
+    assert rows[0]["messages"][-1]["content"] == "Xin chào có đồng ý"
+
+
+
