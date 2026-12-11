@@ -443,3 +443,37 @@ def test_subject_opener_repetition_and_strict_loader_contracts() -> None:
     )
     assert stats["probed"] == 2
     assert len(combined) >= 2
+
+    # 5. Dynamic Sampling in run_grpo resamples zero-variance groups instead of burning RL steps
+    from meiiie import post_train as pt_mod
+
+    call_idx = {"n": 0}
+    orig_rw = pt_mod.rlvr_reward
+
+    def _fake_rw(row, comp):
+        # First group (4 rollouts) has identical 0.0 reward -> zero variance; second group has signal (0.0 vs 1.0)
+        idx = call_idx["n"]
+        call_idx["n"] += 1
+        if idx < 4:
+            return 0.0
+        return 1.0 if idx % 2 == 0 else 0.0
+
+    pt_mod.rlvr_reward = _fake_rw
+    try:
+        rep = pt_mod.run_grpo(
+            model,
+            tok,
+            mixed_rlvr,
+            torch.device("cpu"),
+            steps=1,
+            group_size=4,
+            max_new_tokens=4,
+            kl_coef=0.0,
+            use_cispo=True,
+            dynamic_sampling=True,
+            max_resample=3,
+        )
+    finally:
+        pt_mod.rlvr_reward = orig_rw
+    assert rep["dynamic_resamples"] == 1
+    assert rep["skipped_zero_adv"] == 0

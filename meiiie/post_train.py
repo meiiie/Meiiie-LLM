@@ -672,6 +672,8 @@ def run_grpo(
     clip_eps_high: float = 0.28,
     rl_epochs: int = 1,
     adamw_eps: float = 1e-5,
+    dynamic_sampling: bool = True,
+    max_resample: int = 4,
 ) -> dict:
     rng = random.Random(seed)
     eos_id = tok.token_to_id("<eos>") or 3
@@ -691,6 +693,7 @@ def run_grpo(
     rewards_hist: list[float] = []
     by_task = defaultdict(lambda: {"rollouts": 0, "reward_sum": 0.0, "passes": 0})
     skipped_zero_adv = 0
+    dynamic_resamples = 0
     nat_loop_penalties = 0
 
     valid_rows = [
@@ -700,65 +703,77 @@ def run_grpo(
     if not valid_rows:
         raise ValueError(f"No RLVR prompts fit within max_seq_len={model.cfg.max_seq_len}")
 
+    attempts_per_step = max(1, int(max_resample)) if dynamic_sampling else 1
     for step in range(steps):
-        item = rng.choice(valid_rows)
-        task, raw_user_prompt, _ = _rlvr_fields(item)
-        prompt_text = rlvr_prompt_text(item)
-        p_ids = tok.encode(prompt_text, add_special_tokens=False).ids
-        stop_ids = (eos_id,) if prompt_text.startswith("<|tho|>") else get_stop_token_ids(tok)
-        budget = min(max_new_tokens, model.cfg.max_seq_len + 1 - len(p_ids))
-        if not p_ids or budget < 1:
-            raise ValueError(f"{task} prompt needs 1..{model.cfg.max_seq_len} tokens, got {len(p_ids)}")
+        pairs: list[tuple[list[int], list[int]]] = []
+        rewards: list[float] = []
+        mean_r = 0.0
+        max_r = 0.0
+        found_signal = False
 
-        model.eval()
-        pairs = []
-        rewards = []
-        with torch.no_grad():
-            x = torch.tensor([p_ids], dtype=torch.long, device=device)
-            with amp_ctx:
-                # Exact on-policy categorical sampling (temperature=1.0, top_p=1.0, rep_penalty=1.0)
-                gen_ids = model.generate_kv_batch(
-                    x, group_size,
-                    max_new_tokens=budget,
-                    temperature=1.0,
-                    top_p=1.0,
-                    repetition_penalty=1.0,
-                    eos_token_id=eos_id,
-                    stop_token_ids=stop_ids,
-                    use_cache=use_kv_cache,
-                    stop_check_interval=8 if device.type == "cuda" else 1,
-                )
-            gen_cpu = gen_ids.tolist()
-            for g in range(group_size):
-                raw_comp = gen_cpu[g][len(p_ids) :]
-                end = next((i for i, token in enumerate(raw_comp) if token in stop_ids), len(raw_comp))
-                kept_comp = raw_comp[:end + 1]
-                comp_text = tok.decode(raw_comp[:end], skip_special_tokens=False)
-                base_rw = rlvr_reward(item, comp_text)
-                if not math.isfinite(base_rw):
-                    raise RuntimeError(f"Non-finite {task} reward at step {step+1}")
-                passed = rlvr_passed(item, comp_text, base_rw)
-                rw = base_rw
-                if nat_mod_fn is not None:
-                    mod = float(nat_mod_fn(comp_text, raw_user_prompt))
-                    rw, loop_pen = shape_rlvr_reward_preserving_order(base_rw, bool(passed), mod)
-                    if loop_pen:
-                        nat_loop_penalties += 1
-                totals = by_task[task]
-                totals["rollouts"] += 1
-                totals["reward_sum"] += rw
-                totals["passes"] += passed
-                rewards.append(rw)
-                ids = p_ids + kept_comp
-                mask = [0] * (len(p_ids) - 1) + [1] * len(kept_comp)
-                pairs.append((ids, mask))
+        for attempt in range(attempts_per_step):
+            item = rng.choice(valid_rows)
+            task, raw_user_prompt, _ = _rlvr_fields(item)
+            prompt_text = rlvr_prompt_text(item)
+            p_ids = tok.encode(prompt_text, add_special_tokens=False).ids
+            stop_ids = (eos_id,) if prompt_text.startswith("<|tho|>") else get_stop_token_ids(tok)
+            budget = min(max_new_tokens, model.cfg.max_seq_len + 1 - len(p_ids))
+            if not p_ids or budget < 1:
+                raise ValueError(f"{task} prompt needs 1..{model.cfg.max_seq_len} tokens, got {len(p_ids)}")
 
-        mean_r = sum(rewards) / len(rewards)
-        max_r = max(rewards)
+            model.eval()
+            pairs = []
+            rewards = []
+            with torch.no_grad():
+                x = torch.tensor([p_ids], dtype=torch.long, device=device)
+                with amp_ctx:
+                    # Exact on-policy categorical sampling (temperature=1.0, top_p=1.0, rep_penalty=1.0)
+                    gen_ids = model.generate_kv_batch(
+                        x, group_size,
+                        max_new_tokens=budget,
+                        temperature=1.0,
+                        top_p=1.0,
+                        repetition_penalty=1.0,
+                        eos_token_id=eos_id,
+                        stop_token_ids=stop_ids,
+                        use_cache=use_kv_cache,
+                        stop_check_interval=8 if device.type == "cuda" else 1,
+                    )
+                gen_cpu = gen_ids.tolist()
+                for g in range(group_size):
+                    raw_comp = gen_cpu[g][len(p_ids) :]
+                    end = next((i for i, token in enumerate(raw_comp) if token in stop_ids), len(raw_comp))
+                    kept_comp = raw_comp[:end + 1]
+                    comp_text = tok.decode(raw_comp[:end], skip_special_tokens=False)
+                    base_rw = rlvr_reward(item, comp_text)
+                    if not math.isfinite(base_rw):
+                        raise RuntimeError(f"Non-finite {task} reward at step {step+1}")
+                    passed = rlvr_passed(item, comp_text, base_rw)
+                    rw = base_rw
+                    if nat_mod_fn is not None:
+                        mod = float(nat_mod_fn(comp_text, raw_user_prompt))
+                        rw, loop_pen = shape_rlvr_reward_preserving_order(base_rw, bool(passed), mod)
+                        if loop_pen:
+                            nat_loop_penalties += 1
+                    totals = by_task[task]
+                    totals["rollouts"] += 1
+                    totals["reward_sum"] += rw
+                    totals["passes"] += passed
+                    rewards.append(rw)
+                    ids = p_ids + kept_comp
+                    mask = [0] * (len(p_ids) - 1) + [1] * len(kept_comp)
+                    pairs.append((ids, mask))
+
+            mean_r = sum(rewards) / len(rewards)
+            max_r = max(rewards)
+            if not all(r == rewards[0] for r in rewards):
+                found_signal = True
+                break
+            if attempt + 1 < attempts_per_step:
+                dynamic_resamples += 1
+
         rewards_hist.append(mean_r)
-
-        # Skip zero-variance groups (all identical rewards -> zero advantage)
-        if all(r == rewards[0] for r in rewards):
+        if not found_signal:
             skipped_zero_adv += 1
             continue
 
@@ -831,6 +846,7 @@ def run_grpo(
         "per_task": task_metrics,
         "steps": steps,
         "skipped_zero_adv": skipped_zero_adv,
+        "dynamic_resamples": dynamic_resamples,
         "use_naturalness_gate": use_naturalness_gate,
         "nat_loop_penalties": nat_loop_penalties,
         "first_mean_reward": round(rewards_hist[0], 4),

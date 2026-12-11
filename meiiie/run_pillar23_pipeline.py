@@ -36,6 +36,7 @@ from meiiie.eval_vn import (
 from meiiie.model import MeiiieV2, build_rope_cache
 from meiiie.post_train import (
     _amp_context,
+    _make_adamw,
     rlvr_passed,
     rlvr_prompt_text,
     run_grpo,
@@ -125,7 +126,7 @@ def run_4k_context_adaptation(
         raise ValueError(f"adapt_bin {adapt_bin} has {len(arr)} tokens, need >= {chunk_len}")
 
     rng = random.Random(seed)
-    opt = torch.optim.AdamW(model.parameters(), lr=lr, betas=(0.9, 0.95), weight_decay=0.01)
+    opt = _make_adamw(model, lr=lr, weight_decay=0.01)
     use_bf16 = device.type == "cuda" and torch.cuda.is_bf16_supported()
     model.train()
     losses: list[float] = []
@@ -433,26 +434,27 @@ def run_pillar23_pipeline(
     report["stages"]["base_bpb_kieu"] = bpb_res
     print(f"[Pillar23] Base Kieu BPB={bpb_res['bpb']:.4f} (nll={bpb_res['nll_per_token']:.4f})", flush=True)
 
-    # Stage 1: SFT v11
-    sft_rows = load_jsonl(sft_train)
-    sft_ev = load_jsonl(sft_eval) if sft_eval.exists() else []
-    sft_m = run_sft_stage(
-        model,
-        tok,
-        sft_rows,
-        sft_ev,
-        device,
-        steps=sft_steps,
-        batch_size=sft_batch,
-        lr=sft_lr,
-        max_len=sft_max_len,
-        seed=seed,
-        grad_accum=sft_grad_accum,
-    )
-    report["stages"]["sft_v11"] = sft_m
-    save_checkpoint(model, out_dir / "meiiie_1b_v4_sft_v11.pt", sft_m)
-    if device.type == "cuda":
-        torch.cuda.empty_cache()
+    # Stage 1: SFT v11 (pass --sft-steps 0 to resume directly into SimPO/CISPO from an existing SFT checkpoint)
+    if sft_steps > 0:
+        sft_rows = load_jsonl(sft_train)
+        sft_ev = load_jsonl(sft_eval) if sft_eval.exists() else []
+        sft_m = run_sft_stage(
+            model,
+            tok,
+            sft_rows,
+            sft_ev,
+            device,
+            steps=sft_steps,
+            batch_size=sft_batch,
+            lr=sft_lr,
+            max_len=sft_max_len,
+            seed=seed,
+            grad_accum=sft_grad_accum,
+        )
+        report["stages"]["sft_v11"] = sft_m
+        save_checkpoint(model, out_dir / "meiiie_1b_v4_sft_v11.pt", sft_m)
+        if device.type == "cuda":
+            torch.cuda.empty_cache()
 
     # Stage 2: Cadence-9B On-Policy Contrastive SimPO v6
     simpo_rows = load_jsonl(simpo_train)
