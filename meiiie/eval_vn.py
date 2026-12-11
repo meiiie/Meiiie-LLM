@@ -68,13 +68,42 @@ def distinct_n(text: str, n: int = 2) -> float:
     return len(set(grams)) / len(grams)
 
 
-def detect_subject_opener_repetition(text: str, *, min_consec: int = 3) -> bool:
-    """Detect monotonous sentence-initial subject/pronoun repetition in Vietnamese prose.
+def _is_mechanical_tricolon(run_words: list[list[str]]) -> bool:
+    """Distinguish mechanical 3-sentence LLM opener collapse from intentional literary anaphora.
 
-    Catches patterns like 'Tôi thấy... Tôi mở... Tôi ngồi...' or 'Lão Hạc là... Lão Hạc có... Lão Hạc bán...'
-    while preserving legitimate 2-sentence rhetorical anaphora, numbered lists, and speaker switches ('Anh A'/'Anh B').
+    Preserves Vietnamese literary tricolon (e.g. Nam Cao, Thach Lam, Vu Trong Phung, Xuan Dieu)
+    where 3 consecutive sentences share an opener but carry varied cadence and fresh predicates,
+    while catching flat choppy loops ('Tôi ngồi... Tôi nhìn... Tôi thấy...') or copied clauses.
+    """
+    lens = [len(w) for w in run_words]
+    mean_w = sum(lens) / len(lens)
+    var_w = sum((x - mean_w) ** 2 for x in lens) / len(lens)
+    std_w = math.sqrt(var_w)
+    # 1. Short staccato monotonous skeleton (e.g. 6-10 word flat beats, std <= 1.6)
+    if mean_w <= 10.5 and std_w <= 1.6:
+        return True
+    # 2. High clause/trigram copying across the 3 sentences
+    joined = " ".join(" ".join(w) for w in run_words)
+    if repeated_trigram_fraction(joined) >= 0.12:
+        return True
+    # 3. High predicate overlap after stripping the shared 2-word opener
+    bodies = [set(w[2:]) for w in run_words]
+    for a, b in ((0, 1), (1, 2), (0, 2)):
+        union = len(bodies[a] | bodies[b])
+        if union > 0 and (len(bodies[a] & bodies[b]) / union) >= 0.40:
+            return True
+    return False
+
+
+def detect_subject_opener_repetition(text: str, *, min_consec: int = 3) -> bool:
+    """Detect mechanical sentence-initial subject/pronoun repetition in Vietnamese prose.
+
+    Preserves artistic Vietnamese literary anaphora (tam điệp with varied cadence and fresh
+    predicates), 2-sentence anaphora, numbered lists, code blocks, and speaker switches ('Anh A'/'Anh B'),
+    while flagging >=4 consecutive identical openers or mechanically flat/copied 3-sentence loops.
     """
     norm = _CODE_FENCE_RE.sub(" ", unicodedata.normalize("NFC", text or ""))
+    sent_words: list[list[str]] = []
     openers_1: list[str] = []
     openers_2: list[tuple[str, str]] = []
     for raw in _SENT_SPLIT_PROSE_RE.split(norm):
@@ -84,21 +113,40 @@ def detect_subject_opener_repetition(text: str, *, min_consec: int = 3) -> bool:
         words = _PROSE_WORD_RE.findall(s.casefold())
         if len(words) < 4:
             continue
+        sent_words.append(words)
         openers_1.append(words[0])
         openers_2.append((words[0], words[1]))
-    # 1. >= min_consec consecutive prose sentences opening with the exact same 2-word phrase
-    for i in range(len(openers_2) - min_consec + 1):
-        if all(openers_2[i + k] == openers_2[i] for k in range(1, min_consec)):
+    # 1. Consecutive prose sentences opening with the exact same 2-word phrase
+    i = 0
+    while i < len(openers_2):
+        j = i + 1
+        while j < len(openers_2) and openers_2[j] == openers_2[i]:
+            j += 1
+        run_len = j - i
+        if run_len >= max(4, min_consec + 1):
             return True
-    # 2. >= min_consec consecutive prose sentences opening with the same Vietnamese subject pronoun
+        if run_len >= min_consec and _is_mechanical_tricolon(sent_words[i:j]):
+            return True
+        i = j
+    # 2. Consecutive prose sentences opening with the same Vietnamese subject pronoun
     #    (excluding alternating single-letter speaker labels like 'Anh A ... Anh B ...')
-    for i in range(len(openers_1) - min_consec + 1):
+    i = 0
+    while i < len(openers_1):
         w = openers_1[i]
-        if w in _VN_SUBJECT_UNIGRAMS and all(openers_1[i + k] == w for k in range(1, min_consec)):
-            seconds = [openers_2[i + k][1] for k in range(min_consec)]
+        j = i + 1
+        while j < len(openers_1) and openers_1[j] == w:
+            j += 1
+        run_len = j - i
+        if w in _VN_SUBJECT_UNIGRAMS and run_len >= min_consec:
+            seconds = [openers_2[k][1] for k in range(i, j)]
             if len(set(seconds)) > 1 and all(len(tok) == 1 and tok.isalpha() for tok in seconds):
+                i = j
                 continue
-            return True
+            if run_len >= max(4, min_consec + 1):
+                return True
+            if _is_mechanical_tricolon(sent_words[i:j]):
+                return True
+        i = j
     # 3. Dominant subject-pronoun opener across >= 5 prose sentences (>= 4 hits and >= 60% share)
     n = len(openers_1)
     if n >= 5:

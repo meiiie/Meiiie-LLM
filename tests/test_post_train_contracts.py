@@ -353,6 +353,41 @@ def test_subject_opener_repetition_and_strict_loader_contracts() -> None:
     assert not detect_subject_opener_repetition(good_list)
     assert not detect_subject_opener_repetition(good_dialogue)
 
+    # 2b. Intentional Vietnamese literary tricolon anaphora (Nam Cao / Thach Lam / Vu Trong Phung / Xuan Dieu)
+    #     with rich varied cadence and fresh predicates MUST NOT be punished as mechanical collapse!
+    art_nam_cao = (
+        "Hắn chửi trời vì trời chẳng cho hắn một ngày yên ổn làm người lương thiện. "
+        "Hắn chửi đời vì cái đời này đã đẩy hắn lăn xuống tận đáy bùn không một bàn tay kéo lại. "
+        "Hắn chửi cả cái làng Vũ Đại đang đóng chặt cổng sau những lũy tre tối om mà nghe tiếng hắn gào trong gió lạnh."
+    )
+    art_thach_lam = (
+        "Ta nhớ cái mùi khói bếp chiều đông bảng lảng trên mái rạ ướt. "
+        "Ta nhớ tiếng guốc mộc khua chậm rãi dọc con phố cũ lúc đèn đường vừa bật sáng mờ mờ. "
+        "Ta nhớ cả dáng mẹ ngồi vá áo bên thềm, chẳng than thở lấy một câu dù gió bấc lùa buốt ngang lưng."
+    )
+    art_vu_trong_phung = (
+        "Ông ta nói về đạo đức như một bậc thánh hiền vừa bước ra từ sách vở cổ kim. "
+        "Ông ta hứa hẹn cải cách với giọng sang sảng làm cả hội trường vỗ tay không ngớt, mắt sáng lên đầy tự mãn. "
+        "Ông ta ký xong tờ giấy duyệt chi vào đúng lúc chiếc phong bì dày cộp lặng lẽ trượt vào ngăn kéo bàn gỗ lim."
+    )
+    art_xuan_dieu = (
+        "Tôi muốn tắt nắng đi cho màu đừng nhạt mất. "
+        "Tôi muốn buộc gió lại cho hương đừng bay đi. "
+        "Tôi muốn ôm cả sự sống mới bắt đầu mơn mởn vào trong lồng ngực đang đập rộn ràng này."
+    )
+    for art in (art_nam_cao, art_thach_lam, art_vu_trong_phung, art_xuan_dieu):
+        assert not detect_subject_opener_repetition(art)
+
+    # 2c. Verbatim 5x sentence loop (real 25.01B Base SATIRE_VN failure) MUST still fail
+    bad_verbatim_5x = (
+        "Ở đời có những kẻ ngoài miệng luôn rao giảng đạo đức.\n"
+        "Có thể có nhiều vợ, nhưng không thể có nhiều con.\n"
+        "Có thể có nhiều vợ, nhưng không thể có nhiều con.\n"
+        "Có thể có nhiều vợ, nhưng không thể có nhiều con.\n"
+        "Có thể có nhiều vợ, nhưng không thể có nhiều con."
+    )
+    assert detect_subject_opener_repetition(bad_verbatim_5x)
+
     surf = evaluate_generation_surface([bad_toi, good_namcao])
     assert surf["subject_opener_rep_rate"] == 0.5
 
