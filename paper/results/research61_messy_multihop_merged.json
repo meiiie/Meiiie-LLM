@@ -1,0 +1,50 @@
+{
+  "base_prose_loss": 3.13838,
+  "arms": {
+    "H0_LoRA_12L_r16": {
+      "name": "H0_LoRA_12L_r16",
+      "mode": "lora",
+      "n_facts": 60,
+      "all60_exact_pct": 48.33,
+      "all60_unseen_p1_pct": 33.33,
+      "all60_unseen_p2_pct": 38.33,
+      "messy20_exact_pct": 85.0,
+      "messy20_unseen_p1_pct": 50.0,
+      "multihop20_direct_zero_shot_pct": 30.0,
+      "multihop20_cot_bridge_pct": 15.0,
+      "multihop20_cot_2hop_end2end_pct": 25.0,
+      "d_old_nats": 0.55496,
+      "elapsed_sec": 352.6
+    },
+    "H1_AlphaEdit_WithCacheC_12L": {
+      "name": "H1_AlphaEdit_WithCacheC_12L",
+      "mode": "alphaedit_cache_c",
+      "n_facts": 60,
+      "all60_exact_pct": 100.0,
+      "all60_unseen_p1_pct": 76.67,
+      "all60_unseen_p2_pct": 80.0,
+      "messy20_exact_pct": 100.0,
+      "messy20_unseen_p1_pct": 60.0,
+      "multihop20_direct_zero_shot_pct": 5.0,
+      "multihop20_cot_bridge_pct": 95.0,
+      "multihop20_cot_2hop_end2end_pct": 80.0,
+      "d_old_nats": 0.03936,
+      "elapsed_sec": 382.4
+    },
+    "H2_SpectralRidge_CrossFormat_12L": {
+      "name": "H2_SpectralRidge_CrossFormat_12L",
+      "mode": "spectral_ridge",
+      "n_facts": 60,
+      "all60_exact_pct": 100.0,
+      "all60_unseen_p1_pct": 86.67,
+      "all60_unseen_p2_pct": 95.0,
+      "messy20_exact_pct": 100.0,
+      "messy20_unseen_p1_pct": 70.0,
+      "multihop20_direct_zero_shot_pct": 20.0,
+      "multihop20_cot_bridge_pct": 100.0,
+      "multihop20_cot_2hop_end2end_pct": 100.0,
+      "d_old_nats": 0.0372,
+      "elapsed_sec": 503.0
+    }
+  }
+}

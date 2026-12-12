@@ -126,6 +126,15 @@ def test_paper1_ground_truth_numbers_match_json() -> None:
         assert f"{pf['A2_summary']['stack']['g20']['twin_both_mean']:.2f}" in p1
         assert "fig12_paper1_parallel_vs_stack_orderswap.png" in p1
 
+    r59_path = ROOT / "paper" / "results" / "research59_paper1_nope32k_init_2x2.json"
+    if r59_path.exists():
+        r59 = json.loads(r59_path.read_text(encoding="utf-8"))
+        c00 = next(c for c in r59["cells"] if not c["emb_scale"] and not c["post_norm_scale"])
+        c10 = next(c for c in r59["cells"] if c["emb_scale"] and not c["post_norm_scale"])
+        assert f"{c00['loss_curve']['s500']:.4f}" in p1
+        assert f"{c10['loss_curve']['s500']:.4f}" in p1
+        assert f"{c00['scores']['L32K_g12']:.2f}" in p1
+
 
 def test_paper2_ground_truth_numbers_match_json() -> None:
     p2 = PAPER2.read_text(encoding="utf-8")

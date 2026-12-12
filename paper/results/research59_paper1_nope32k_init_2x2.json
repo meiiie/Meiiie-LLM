@@ -1,0 +1,107 @@
+{
+  "meta": {
+    "device": "cuda",
+    "workers": 4,
+    "train_len": 1024,
+    "steps": 2000,
+    "total_wall_sec": 936.0
+  },
+  "cells": [
+    {
+      "name": "NoPE32K_2x2_emb0_post0",
+      "emb_scale": false,
+      "post_norm_scale": false,
+      "params": 7415352,
+      "init_mag_ratio_x0_over_z0": 0.02,
+      "init_directional_cos_x0_z0": -0.00043,
+      "loss_curve": {
+        "s1": 4.9087,
+        "s100": 3.5105,
+        "s500": 3.0761,
+        "s1000": 0.0034,
+        "s1500": 0.0002,
+        "s2000": 0.0
+      },
+      "scores": {
+        "L1K_g12": 100.0,
+        "L4K_g12": 100.0,
+        "L8K_g12": 100.0,
+        "L16K_g12": 100.0,
+        "L32K_g12": 96.09
+      },
+      "elapsed_sec": 922.7
+    },
+    {
+      "name": "NoPE32K_2x2_emb0_post1",
+      "emb_scale": false,
+      "post_norm_scale": true,
+      "params": 7415352,
+      "init_mag_ratio_x0_over_z0": 0.0799,
+      "init_directional_cos_x0_z0": -0.00043,
+      "loss_curve": {
+        "s1": 4.9077,
+        "s100": 3.5133,
+        "s500": 1.6723,
+        "s1000": 0.0006,
+        "s1500": 0.0001,
+        "s2000": 0.0
+      },
+      "scores": {
+        "L1K_g12": 100.0,
+        "L4K_g12": 100.0,
+        "L8K_g12": 100.0,
+        "L16K_g12": 100.0,
+        "L32K_g12": 99.22
+      },
+      "elapsed_sec": 922.4
+    },
+    {
+      "name": "NoPE32K_2x2_emb1_post0",
+      "emb_scale": true,
+      "post_norm_scale": false,
+      "params": 7415352,
+      "init_mag_ratio_x0_over_z0": 0.3198,
+      "init_directional_cos_x0_z0": -0.00043,
+      "loss_curve": {
+        "s1": 4.9028,
+        "s100": 3.513,
+        "s500": 0.9403,
+        "s1000": 0.0017,
+        "s1500": 0.0001,
+        "s2000": 0.0
+      },
+      "scores": {
+        "L1K_g12": 100.0,
+        "L4K_g12": 100.0,
+        "L8K_g12": 100.0,
+        "L16K_g12": 100.0,
+        "L32K_g12": 100.0
+      },
+      "elapsed_sec": 922.7
+    },
+    {
+      "name": "NoPE32K_2x2_emb1_post1",
+      "emb_scale": true,
+      "post_norm_scale": true,
+      "params": 7415352,
+      "init_mag_ratio_x0_over_z0": 1.2792,
+      "init_directional_cos_x0_z0": -0.00043,
+      "loss_curve": {
+        "s1": 4.8952,
+        "s100": 3.5146,
+        "s500": 1.5266,
+        "s1000": 1.4224,
+        "s1500": 0.1431,
+        "s2000": 0.0002
+      },
+      "scores": {
+        "L1K_g12": 100.0,
+        "L4K_g12": 100.0,
+        "L8K_g12": 100.0,
+        "L16K_g12": 99.61,
+        "L32K_g12": 98.44
+      },
+      "elapsed_sec": 922.4
+    }
+  ]
+}
