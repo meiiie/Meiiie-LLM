@@ -19,9 +19,11 @@ Exact-architecture, parameter-matched falsification of BOTH core mechanistic cla
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import contextlib
 import json
 import math
+import multiprocessing as mp
 import pathlib
 import sys
 import time
@@ -512,13 +514,38 @@ def _agg_swap(runs: list[dict]) -> dict:
     return agg
 
 
+def _worker_entry(job: dict) -> tuple[str, str, dict]:
+    """Top-level spawn-safe worker to run one independent arm on GPU/CPU in parallel."""
+    if str(job["device"]).startswith("cuda"):
+        torch.backends.cuda.matmul.allow_tf32 = True
+        torch.backends.cudnn.allow_tf32 = True
+    out = run_task_arm(
+        job["name"],
+        task=job["task"],
+        cascade=job["cascade"],
+        sandwich_norm=job["sandwich_norm"],
+        emb_scale=job["emb_scale"],
+        post_norm_scale=job["post_norm_scale"],
+        steps=job["steps"],
+        d=job["d"],
+        n_layers=job["n_layers"],
+        batch_size=job["batch_size"],
+        n_eval_seqs=job["n_eval_seqs"],
+        device=job["device"],
+        seed=job["seed"],
+    )
+    return job["section"], job["bucket"], out
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Research #55 Paper 1 Exact-Architecture Falsification Suite")
     parser.add_argument("--dry-run-cpu", action="store_true")
+    parser.add_argument("--workers", type=int, default=4, help="Parallel CUDA workers sharing A100-80GB (1 on CPU)")
     parser.add_argument("--out-json", default="/content/meiiie_lab/stage_a_r46b/research55_paper1_falsification.json")
     args = parser.parse_args()
 
     device = "cpu" if args.dry_run_cpu else "cuda"
+    workers = 1 if args.dry_run_cpu else max(1, int(args.workers))
     if device.startswith("cuda"):
         torch.backends.cuda.matmul.allow_tf32 = True
         torch.backends.cudnn.allow_tf32 = True
@@ -530,7 +557,7 @@ def main() -> None:
 
     out_p = pathlib.Path(args.out_json)
     res: dict = {
-        "meta": {"has_fla": _HAS_FLA, "d": d, "n_layers": nl, "seeds": list(seeds), "device": device},
+        "meta": {"has_fla": _HAS_FLA, "d": d, "n_layers": nl, "seeds": list(seeds), "device": device, "workers": workers},
         "A1_nested_depth2_parallel_vs_stack": {"parallel": [], "stack": []},
         "A2_order_swap_lifo_fifo_parallel_vs_stack": {"parallel": [], "stack": []},
         "B_init_2x2_sandwich_factorial": [],
@@ -541,68 +568,64 @@ def main() -> None:
             out_p.parent.mkdir(parents=True, exist_ok=True)
             out_p.write_text(json.dumps(res, indent=2, ensure_ascii=False), encoding="utf-8")
 
-    # A1: Exact Nested Depth-2 Gap-MQAR (ParallelElasto-2 vs StackElastoCanon-2, matched params!)
+    jobs: list[dict] = []
     for sd in seeds:
-        r_par = run_task_arm(
-            "A1_ParallelElasto2_L0_DiffAttn07", task="nested_depth2", cascade=False,
-            sandwich_norm=False, emb_scale=False, post_norm_scale=False,
-            steps=steps_n, d=d, n_layers=nl, batch_size=bs, n_eval_seqs=n_ev, device=device, seed=sd,
-        )
-        r_stk = run_task_arm(
-            "A1_StackElasto2_L0_DiffAttn07", task="nested_depth2", cascade=True,
-            sandwich_norm=False, emb_scale=False, post_norm_scale=False,
-            steps=steps_n, d=d, n_layers=nl, batch_size=bs, n_eval_seqs=n_ev, device=device, seed=sd,
-        )
-        assert r_par["params"] == r_stk["params"], "Parameter mismatch!"
-        res["A1_nested_depth2_parallel_vs_stack"]["parallel"].append(r_par)
-        res["A1_nested_depth2_parallel_vs_stack"]["stack"].append(r_stk)
+        jobs.append(dict(section="A1", bucket="parallel", name="A1_ParallelElasto2_L0_DiffAttn07", task="nested_depth2", cascade=False, sandwich_norm=False, emb_scale=False, post_norm_scale=False, steps=steps_n, d=d, n_layers=nl, batch_size=bs, n_eval_seqs=n_ev, device=device, seed=sd))
+        jobs.append(dict(section="A1", bucket="stack", name="A1_StackElasto2_L0_DiffAttn07", task="nested_depth2", cascade=True, sandwich_norm=False, emb_scale=False, post_norm_scale=False, steps=steps_n, d=d, n_layers=nl, batch_size=bs, n_eval_seqs=n_ev, device=device, seed=sd))
+    for sd in seeds:
+        jobs.append(dict(section="A2", bucket="parallel", name="A2_OrderSwap_ParallelElasto2", task="order_swap", cascade=False, sandwich_norm=False, emb_scale=False, post_norm_scale=False, steps=steps_s, d=d, n_layers=nl, batch_size=bs, n_eval_seqs=n_ev, device=device, seed=sd))
+        jobs.append(dict(section="A2", bucket="stack", name="A2_OrderSwap_StackElasto2", task="order_swap", cascade=True, sandwich_norm=False, emb_scale=False, post_norm_scale=False, steps=steps_s, d=d, n_layers=nl, batch_size=bs, n_eval_seqs=n_ev, device=device, seed=sd))
+    for es in (False, True):
+        for ps in (False, True):
+            jobs.append(dict(section="B", bucket="factorial", name=f"B_Sandwich2x2_emb{int(es)}_post{int(ps)}", task="nested_depth2", cascade=True, sandwich_norm=True, emb_scale=es, post_norm_scale=ps, steps=steps_f, d=d, n_layers=nl, batch_size=bs, n_eval_seqs=n_ev, device=device, seed=42))
+
+    def _record(section: str, bucket: str, out: dict) -> None:
+        if section == "A1":
+            res["A1_nested_depth2_parallel_vs_stack"][bucket].append(out)
+        elif section == "A2":
+            res["A2_order_swap_lifo_fifo_parallel_vs_stack"][bucket].append(out)
+        else:
+            res["B_init_2x2_sandwich_factorial"].append(out)
         _save()
+
+    t_all = time.perf_counter()
+    if workers == 1:
+        for job in jobs:
+            sec, bkt, out = _worker_entry(job)
+            _record(sec, bkt, out)
+    else:
+        print(f"LAUNCHING {len(jobs)} ARMS ACROSS {workers} PARALLEL A100 WORKERS (has_fla={_HAS_FLA})...", flush=True)
+        ctx = mp.get_context("spawn")
+        with concurrent.futures.ProcessPoolExecutor(max_workers=workers, mp_context=ctx) as ex:
+            futs = [ex.submit(_worker_entry, j) for j in jobs]
+            for fut in concurrent.futures.as_completed(futs):
+                sec, bkt, out = fut.result()
+                _record(sec, bkt, out)
+
+    # Sort deterministically by seed / name & assert exact parameter parity
+    for sec_key in ("A1_nested_depth2_parallel_vs_stack", "A2_order_swap_lifo_fifo_parallel_vs_stack"):
+        res[sec_key]["parallel"].sort(key=lambda r: r["seed"])
+        res[sec_key]["stack"].sort(key=lambda r: r["seed"])
+        for rp, rs in zip(res[sec_key]["parallel"], res[sec_key]["stack"], strict=True):
+            assert rp["params"] == rs["params"], f"Parameter mismatch: {rp['params']} vs {rs['params']}"
+    res["B_init_2x2_sandwich_factorial"].sort(key=lambda r: (int(r["emb_scale"]), int(r["post_norm_scale"])))
 
     res["A1_summary"] = {
         "parallel": _agg_nested(res["A1_nested_depth2_parallel_vs_stack"]["parallel"]),
         "stack": _agg_nested(res["A1_nested_depth2_parallel_vs_stack"]["stack"]),
     }
-    _save()
-
-    # A2: Paired Order-Swap Twins (LIFO vs FIFO on identical payload positions!)
-    for sd in seeds:
-        r_par = run_task_arm(
-            "A2_OrderSwap_ParallelElasto2", task="order_swap", cascade=False,
-            sandwich_norm=False, emb_scale=False, post_norm_scale=False,
-            steps=steps_s, d=d, n_layers=nl, batch_size=bs, n_eval_seqs=n_ev, device=device, seed=sd,
-        )
-        r_stk = run_task_arm(
-            "A2_OrderSwap_StackElasto2", task="order_swap", cascade=True,
-            sandwich_norm=False, emb_scale=False, post_norm_scale=False,
-            steps=steps_s, d=d, n_layers=nl, batch_size=bs, n_eval_seqs=n_ev, device=device, seed=sd,
-        )
-        assert r_par["params"] == r_stk["params"], "Parameter mismatch!"
-        res["A2_order_swap_lifo_fifo_parallel_vs_stack"]["parallel"].append(r_par)
-        res["A2_order_swap_lifo_fifo_parallel_vs_stack"]["stack"].append(r_stk)
-        _save()
-
     res["A2_summary"] = {
         "parallel": _agg_swap(res["A2_order_swap_lifo_fifo_parallel_vs_stack"]["parallel"]),
         "stack": _agg_swap(res["A2_order_swap_lifo_fifo_parallel_vs_stack"]["stack"]),
     }
+    res["meta"]["total_wall_sec"] = round(time.perf_counter() - t_all, 1)
     _save()
-
-    # B: Controlled 2x2 Sandwich-Norm Init Factorial (emb_scale x post_norm_scale)
-    for es in (False, True):
-        for ps in (False, True):
-            r_f = run_task_arm(
-                f"B_Sandwich2x2_emb{int(es)}_post{int(ps)}", task="nested_depth2", cascade=True,
-                sandwich_norm=True, emb_scale=es, post_norm_scale=ps,
-                steps=steps_f, d=d, n_layers=nl, batch_size=bs, n_eval_seqs=n_ev, device=device, seed=42,
-            )
-            res["B_init_2x2_sandwich_factorial"].append(r_f)
-            _save()
 
     if args.dry_run_cpu:
         p0 = res["A1_nested_depth2_parallel_vs_stack"]["parallel"][0]["params"]
         print(f"PAPER1_EXACT_FALSIFICATION_DRY_RUN_PASSED (matched_params={p0})", flush=True)
     else:
-        print(f"DONE_RESEARCH55_PAPER1 -> {out_p}", flush=True)
+        print(f"DONE_RESEARCH55_PAPER1 ({res['meta']['total_wall_sec']}s wall, {workers} workers) -> {out_p}", flush=True)
 
 
 if __name__ == "__main__":

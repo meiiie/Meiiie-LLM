@@ -681,6 +681,8 @@ def main() -> None:
     parser.add_argument("--ckpt", default="/content/meiiie_lab/meiiie_1b_v4_base_4k_bf16.pt")
     parser.add_argument("--eval-bin", default="/content/meiiie_lab/shards_1b_v4_stage2_diamond/eval_1b_v4_stage2.bin")
     parser.add_argument("--out-dir", default="/content/meiiie_lab/stage_b1_losra_zero")
+    parser.add_argument("--arm-filter", default="", help="Optional comma-separated arm names (for 3-way parallel A100 execution)")
+    parser.add_argument("--out-name", default="stage_b1_losra_zero_ab_results.json", help="Output JSON filename inside --out-dir")
     parser.add_argument("--sync-rclone", action="store_true", help="Opt-in rclone sync (OFF by default to avoid Colab anti-abuse)")
     args = parser.parse_args()
 
@@ -742,6 +744,10 @@ def main() -> None:
             ("Arm2_LOSRA_Zero_Soft_L50", 50.0),
             ("Arm3_LOSRA_Zero_Strong_L200", 200.0),
         ]
+        if args.arm_filter.strip():
+            wanted = {s.strip() for s in args.arm_filter.split(",") if s.strip()}
+            arms = [(n, lm) for n, lm in arms if n in wanted]
+            assert arms, f"No matching arms for --arm-filter={args.arm_filter!r}"
         p1_steps, p1_bs, rl_steps, rl_g, rank, max_new, run_long8 = 160, 8, 120, 8, 32, 140, True
         probes = UNSEEN_SOUL_GAUNTLET_30
         out_dir = pathlib.Path(args.out_dir)
@@ -798,7 +804,7 @@ def main() -> None:
     out_json = None
     if out_dir is not None:
         out_dir.mkdir(parents=True, exist_ok=True)
-        out_json = out_dir / "stage_b1_losra_zero_ab_results.json"
+        out_json = out_dir / args.out_name
         out_json.write_text(json.dumps(results, indent=2, ensure_ascii=False), encoding="utf-8")
         sync_drive(out_json, out_json.name, enabled=sync_enabled)
 
