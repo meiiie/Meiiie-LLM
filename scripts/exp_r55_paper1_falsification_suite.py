@@ -72,42 +72,61 @@ def sample_nested_depth2_batch(
     n_blocks: int = 4,
     fixed_g: int | None = None,
     device: str = "cpu",
+    rng: np.random.Generator | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    """Exact Paper 1 Nested Depth-2 Interleaved Gap-MQAR (NO LINK_TOK, 4 blocks = 8 pairs)."""
-    seqs, tgts, outers = [], [], []
-    for _ in range(batch_size):
-        keys = torch.randperm(N_KEYS)[: 2 * n_blocks].tolist()
-        vals = (torch.randperm(N_VALS)[: 2 * n_blocks] + N_KEYS).tolist()
-        toks: list[int] = []
+    """Exact Paper 1 Nested Depth-2 Interleaved Gap-MQAR (fast NumPy CPU build + single H2D transfer)."""
+    if rng is None:
+        rng = np.random.default_rng()
+    max_g = fixed_g if fixed_g is not None else g_max
+    max_len = n_blocks * (4 + 4 * max_g) + 4 * n_blocks
+    bx_np = np.full((batch_size, max_len), PAD_TOK, dtype=np.int64)
+    by_np = np.full((batch_size, max_len), -100, dtype=np.int64)
+    bo_np = np.full((batch_size, max_len), -1, dtype=np.int8)
+    real_max = 0
+    for i in range(batch_size):
+        keys = rng.permutation(N_KEYS)[: 2 * n_blocks]
+        vals = rng.permutation(N_VALS)[: 2 * n_blocks] + N_KEYS
+        pos = 0
         pairs: list[tuple[int, int, int]] = []
         for b in range(n_blocks):
-            ka, kb = keys[2 * b], keys[2 * b + 1]
-            va, vb = vals[2 * b], vals[2 * b + 1]
-            gs = [fixed_g] * 4 if fixed_g is not None else [int(torch.randint(g_min, g_max + 1, (1,)).item()) for _ in range(4)]
-            f1, f2, f3, fs = [(torch.randint(0, N_FILL, (g,)) + N_KEYS + N_VALS).tolist() for g in gs]
-            toks.extend([ka, *f1, kb, *f2, vb, *f3, va, *fs])
+            ka, kb = int(keys[2 * b]), int(keys[2 * b + 1])
+            va, vb = int(vals[2 * b]), int(vals[2 * b + 1])
+            gs = (fixed_g, fixed_g, fixed_g, fixed_g) if fixed_g is not None else tuple(rng.integers(g_min, g_max + 1, size=4).tolist())
+            bx_np[i, pos] = ka
+            pos += 1
+            if gs[0]:
+                bx_np[i, pos : pos + gs[0]] = rng.integers(N_KEYS + N_VALS, N_KEYS + N_VALS + N_FILL, size=gs[0])
+                pos += gs[0]
+            bx_np[i, pos] = kb
+            pos += 1
+            if gs[1]:
+                bx_np[i, pos : pos + gs[1]] = rng.integers(N_KEYS + N_VALS, N_KEYS + N_VALS + N_FILL, size=gs[1])
+                pos += gs[1]
+            bx_np[i, pos] = vb
+            pos += 1
+            if gs[2]:
+                bx_np[i, pos : pos + gs[2]] = rng.integers(N_KEYS + N_VALS, N_KEYS + N_VALS + N_FILL, size=gs[2])
+                pos += gs[2]
+            bx_np[i, pos] = va
+            pos += 1
+            if gs[3]:
+                bx_np[i, pos : pos + gs[3]] = rng.integers(N_KEYS + N_VALS, N_KEYS + N_VALS + N_FILL, size=gs[3])
+                pos += gs[3]
             pairs.append((ka, va, 1))
             pairs.append((kb, vb, 0))
-        perm = torch.randperm(len(pairs)).tolist()
-        t_row = [-100] * len(toks)
-        o_row = [-1] * len(toks)
-        for idx in perm:
-            k, v, is_out = pairs[idx]
-            toks.extend([QUERY_TOK, k])
-            t_row.extend([-100, v])
-            o_row.extend([-1, is_out])
-        seqs.append(toks)
-        tgts.append(t_row)
-        outers.append(o_row)
+        for idx in rng.permutation(len(pairs)):
+            k, v, is_out = pairs[int(idx)]
+            bx_np[i, pos] = QUERY_TOK
+            bx_np[i, pos + 1] = k
+            by_np[i, pos + 1] = v
+            bo_np[i, pos + 1] = is_out
+            pos += 2
+        if pos > real_max:
+            real_max = pos
 
-    ml = max(len(s) for s in seqs)
-    bx = torch.full((batch_size, ml), PAD_TOK, dtype=torch.long, device=device)
-    by = torch.full((batch_size, ml), -100, dtype=torch.long, device=device)
-    bo = torch.full((batch_size, ml), -1, dtype=torch.int8, device=device)
-    for i, (s, t, o) in enumerate(zip(seqs, tgts, outers, strict=True)):
-        bx[i, : len(s)] = torch.tensor(s, dtype=torch.long, device=device)
-        by[i, : len(t)] = torch.tensor(t, dtype=torch.long, device=device)
-        bo[i, : len(o)] = torch.tensor(o, dtype=torch.int8, device=device)
+    bx = torch.from_numpy(bx_np[:, :real_max]).to(device, non_blocking=True)
+    by = torch.from_numpy(by_np[:, :real_max]).to(device, non_blocking=True)
+    bo = torch.from_numpy(bo_np[:, :real_max]).to(device, non_blocking=True)
     return bx, by, bo
 
 
@@ -119,46 +138,67 @@ def sample_order_swap_batch(
     n_blocks: int = 3,
     fixed_g: int | None = None,
     device: str = "cpu",
+    rng: np.random.Generator | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    """Paired Order-Swap Twins: IDENTICAL keys, payload positions, and fillers; ONLY token 0 flips LIFO vs FIFO."""
-    seqs, tgts, modes = [], [], []
+    """Paired Order-Swap Twins: fast NumPy CPU build + single H2D transfer."""
+    if rng is None:
+        rng = np.random.default_rng()
     n_pairs = max(1, batch_size // 2)
-    for _ in range(n_pairs):
-        keys = torch.randperm(N_KEYS)[: 2 * n_blocks].tolist()
-        vals = (torch.randperm(N_VALS)[: 2 * n_blocks] + N_KEYS).tolist()
+    n_rows = 2 * n_pairs
+    max_g = fixed_g if fixed_g is not None else g_max
+    max_len = 1 + n_blocks * (4 + 4 * max_g) + 4 * n_blocks
+    bx_np = np.full((n_rows, max_len), PAD_TOK, dtype=np.int64)
+    by_np = np.full((n_rows, max_len), -100, dtype=np.int64)
+    modes_np = np.empty(n_rows, dtype=np.int8)
+    real_max = 0
+    for p_i in range(n_pairs):
+        keys = rng.permutation(N_KEYS)[: 2 * n_blocks]
+        vals = rng.permutation(N_VALS)[: 2 * n_blocks] + N_KEYS
         body: list[int] = []
         lifo_pairs: list[tuple[int, int]] = []
         fifo_pairs: list[tuple[int, int]] = []
         for b in range(n_blocks):
-            ka, kb = keys[2 * b], keys[2 * b + 1]
-            v1, v2 = vals[2 * b], vals[2 * b + 1]
-            gs = [fixed_g] * 4 if fixed_g is not None else [int(torch.randint(g_min, g_max + 1, (1,)).item()) for _ in range(4)]
-            f1, f2, f3, fs = [(torch.randint(0, N_FILL, (g,)) + N_KEYS + N_VALS).tolist() for g in gs]
-            body.extend([ka, *f1, kb, *f2, v1, *f3, v2, *fs])
+            ka, kb = int(keys[2 * b]), int(keys[2 * b + 1])
+            v1, v2 = int(vals[2 * b]), int(vals[2 * b + 1])
+            gs = (fixed_g, fixed_g, fixed_g, fixed_g) if fixed_g is not None else tuple(rng.integers(g_min, g_max + 1, size=4).tolist())
+            body.append(ka)
+            if gs[0]:
+                body.extend(rng.integers(N_KEYS + N_VALS, N_KEYS + N_VALS + N_FILL, size=gs[0]).tolist())
+            body.append(kb)
+            if gs[1]:
+                body.extend(rng.integers(N_KEYS + N_VALS, N_KEYS + N_VALS + N_FILL, size=gs[1]).tolist())
+            body.append(v1)
+            if gs[2]:
+                body.extend(rng.integers(N_KEYS + N_VALS, N_KEYS + N_VALS + N_FILL, size=gs[2]).tolist())
+            body.append(v2)
+            if gs[3]:
+                body.extend(rng.integers(N_KEYS + N_VALS, N_KEYS + N_VALS + N_FILL, size=gs[3]).tolist())
             lifo_pairs.append((kb, v1))
             lifo_pairs.append((ka, v2))
             fifo_pairs.append((ka, v1))
             fifo_pairs.append((kb, v2))
-
-        perm = torch.randperm(2 * n_blocks).tolist()
-        for mode_tok, pair_list, m_flag in ((MODE_LIFO, lifo_pairs, 1), (MODE_FIFO, fifo_pairs, 0)):
-            toks = [mode_tok, *body]
-            t_row = [-100] * len(toks)
+        body_arr = np.asarray(body, dtype=np.int64)
+        blen = len(body_arr)
+        perm = rng.permutation(2 * n_blocks).tolist()
+        for off, (mode_tok, pair_list, m_flag) in enumerate(((MODE_LIFO, lifo_pairs, 1), (MODE_FIFO, fifo_pairs, 0))):
+            r = 2 * p_i + off
+            bx_np[r, 0] = mode_tok
+            bx_np[r, 1 : 1 + blen] = body_arr
+            pos = 1 + blen
             for idx in perm:
                 k, v = pair_list[idx]
-                toks.extend([QUERY_TOK, k])
-                t_row.extend([-100, v])
-            seqs.append(toks)
-            tgts.append(t_row)
-            modes.append(m_flag)
+                bx_np[r, pos] = QUERY_TOK
+                bx_np[r, pos + 1] = k
+                by_np[r, pos + 1] = v
+                pos += 2
+            modes_np[r] = m_flag
+            if pos > real_max:
+                real_max = pos
 
-    ml = max(len(s) for s in seqs)
-    bx = torch.full((len(seqs), ml), PAD_TOK, dtype=torch.long, device=device)
-    by = torch.full((len(seqs), ml), -100, dtype=torch.long, device=device)
-    for i, (s, t) in enumerate(zip(seqs, tgts, strict=True)):
-        bx[i, : len(s)] = torch.tensor(s, dtype=torch.long, device=device)
-        by[i, : len(t)] = torch.tensor(t, dtype=torch.long, device=device)
-    return bx, by, torch.tensor(modes, dtype=torch.int8, device=device)
+    bx = torch.from_numpy(bx_np[:, :real_max]).to(device, non_blocking=True)
+    by = torch.from_numpy(by_np[:, :real_max]).to(device, non_blocking=True)
+    bm = torch.from_numpy(modes_np).to(device, non_blocking=True)
+    return bx, by, bm
 
 
 class RMSNorm(nn.Module):
@@ -447,14 +487,15 @@ def run_task_arm(
     probe_x, _, _ = sample_order_swap_batch(8, 2, 4, device=device)
     init_geom = m.measure_init_branch_geometry(probe_x)
 
+    rng = np.random.default_rng(seed + 10007)
     opt = torch.optim.AdamW(m.parameters(), lr=1.5e-3, weight_decay=0.01)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=max(1, steps), eta_min=1.5e-4)
     m.train()
-    for _ in range(steps):
+    for step_i in range(1, steps + 1):
         if task == "nested_depth2":
-            bx, by, _ = sample_nested_depth2_batch(batch_size, 1, 6, device=device)
+            bx, by, _ = sample_nested_depth2_batch(batch_size, 1, 6, device=device, rng=rng)
         else:
-            bx, by, _ = sample_order_swap_batch(batch_size, 1, 6, device=device)
+            bx, by, _ = sample_order_swap_batch(batch_size, 1, 6, device=device, rng=rng)
         opt.zero_grad(set_to_none=True)
         with _autocast(device):
             logits = m(bx)
@@ -463,6 +504,9 @@ def run_task_arm(
         torch.nn.utils.clip_grad_norm_(m.parameters(), 1.0)
         opt.step()
         sched.step()
+        if steps >= 500 and (step_i == 500 or step_i == steps):
+            dt = time.perf_counter() - t0
+            print(f"    [{name}|s{seed}] step {step_i}/{steps} loss={float(loss.item()):.4f} ({step_i / max(dt, 1e-3):.1f} step/s)", flush=True)
 
     if task == "nested_depth2":
         ev = eval_nested_ood(m, (6, 12, 16, 20), n_eval_seqs, device)
@@ -594,7 +638,17 @@ def main() -> None:
             sec, bkt, out = _worker_entry(job)
             _record(sec, bkt, out)
     else:
-        print(f"LAUNCHING {len(jobs)} ARMS ACROSS {workers} PARALLEL A100 WORKERS (has_fla={_HAS_FLA})...", flush=True)
+        # Pre-warm Triton kernels ONCE in parent process so 4 spawn workers never contend on ~/.triton/cache!
+        print(f"PREWARMING TRITON KERNELS (has_fla={_HAS_FLA})...", flush=True)
+        tw0 = time.perf_counter()
+        wm = Paper1FalsificationHybrid(d=d, n_layers=nl, cascade=True, use_triton=True, device=device).to(device)
+        wx, wy, _ = sample_nested_depth2_batch(8, 2, 4, device=device)
+        with _autocast(device):
+            F.cross_entropy(wm(wx).reshape(-1, VOCAB_SIZE), wy.reshape(-1), ignore_index=-100).backward()
+        del wm, wx, wy
+        torch.cuda.synchronize()
+        torch.cuda.empty_cache()
+        print(f"PREWARM_DONE in {time.perf_counter() - tw0:.1f}s. LAUNCHING {len(jobs)} ARMS ACROSS {workers} PARALLEL A100 WORKERS...", flush=True)
         ctx = mp.get_context("spawn")
         with concurrent.futures.ProcessPoolExecutor(max_workers=workers, mp_context=ctx) as ex:
             futs = [ex.submit(_worker_entry, j) for j in jobs]

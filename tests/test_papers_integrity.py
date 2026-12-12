@@ -117,6 +117,15 @@ def test_paper1_ground_truth_numbers_match_json() -> None:
         kv16 = d["part_b_s4_260m_interleaved"]["kv_32k_16l"]["kv_reduction_factor"]
         assert f"{kv16:.2f}" in p1
 
+    p1_fals = ROOT / "paper" / "results" / "research55_paper1_falsification.json"
+    if p1_fals.exists():
+        pf = json.loads(p1_fals.read_text(encoding="utf-8"))
+        assert f"{pf['A1_summary']['parallel']['g20']['outer_mean']:.2f}" in p1
+        assert f"{pf['A1_summary']['stack']['g20']['outer_mean']:.2f}" in p1
+        assert f"{pf['A2_summary']['parallel']['g20']['twin_both_mean']:.2f}" in p1
+        assert f"{pf['A2_summary']['stack']['g20']['twin_both_mean']:.2f}" in p1
+        assert "fig12_paper1_parallel_vs_stack_orderswap.png" in p1
+
 
 def test_paper2_ground_truth_numbers_match_json() -> None:
     p2 = PAPER2.read_text(encoding="utf-8")
