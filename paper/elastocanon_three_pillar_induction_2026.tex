@@ -232,6 +232,27 @@ To test whether the Python gap in Table~\ref{tab:scale260} can be closed at \emp
 \label{tab:r63_v52}
 \end{table}
 
+\paragraph{Exact-Parameter 3-Seed Confirmation (60M) \& 260M Scale-Up Reversal (\texttt{R66}).}
+To eliminate both the $+4.2\%$ parameter discrepancy of Table~\ref{tab:r63_v52} and single-seed uncertainty, we match \texttt{S0} and \texttt{S4} total parameters to within $0.07\%$--$0.16\%$ by widening \texttt{S0}'s SwiGLU FFN (\texttt{60M}: $60.95\text{M}$ \texttt{S0} vs.\ $60.90\text{M}$ \texttt{S4}; \texttt{260M}: $264.91\text{M}$ vs.\ $265.32\text{M}$), apply identical \texttt{emb\_scale=True, post\_norm=1.0} initialization to both, and evaluate across $3$ seeds at $60\text{M}$ ($42, 137, 2026$) plus a $16\text{L}, d=1024$ $260\text{M}$ scale-up ($9.83\text{M}$ real VN+Python tokens/run, A100 80 GB, Table~\ref{tab:r66_scale}). At $60\text{M}$ ($3$ seeds), \texttt{S4} uses $41\text{K}$ \emph{fewer} parameters and $2.88\times$ smaller 32K KV+state yet wins $3/3$ seeds on Vietnamese BPB ($1.4473 \pm 0.0014$ vs.\ $1.4555 \pm 0.0041$, $-0.0082$~BPB, $2.9\times$ tighter std), edges Python BPB ($1.5934 \pm 0.0033$ vs.\ $1.5953 \pm 0.0070$), and wins Macro BPB ($1.5204 \pm 0.0015$ vs.\ $1.5254 \pm 0.0055$, $3.7\times$ tighter std). Scaling to $260\text{M}$ ($16\text{L}$) \emph{amplifies} \texttt{S4}'s advantage $4.3\times$: \texttt{S4} cuts 32K GQA-4 KV+state $1.95\times$ ($66.5$ vs.\ $129.5$~MB) while beating exact-param \texttt{S0} by \textbf{-0.0197~VN BPB} ($1.4412$ vs.\ $1.4609$, $+1.01$~pp VN induction), \textbf{-0.0229~Python BPB} ($1.5306$ vs.\ $1.5535$, fully reversing the earlier unscaled Blackwell gap), and \textbf{-0.0213~Macro BPB} ($1.4859$ vs.\ $1.5072$; single-seed $260\text{M}$ estimate).
+
+\begin{table}[htbp]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lccccccc}
+\toprule
+Exact-Param Regime ($9.83\text{M}$ Real VN+PY Tok, A100) & Params & 32K KV+State & VN BPB $\downarrow$ & VN Ind\% $\uparrow$ & PY BPB $\downarrow$ & PY Ind\% $\uparrow$ & Macro BPB $\downarrow$ \\
+\midrule
+\texttt{S0\_60m} (3-Seed Mean $\pm$ Std, $12\text{L}$) & 60.95M & 96.56 MB & 1.4555$\pm$0.0041 & 38.88 & 1.5953$\pm$0.0070 & 86.18$\pm$0.09 & 1.5254$\pm$0.0055 \\
+\textbf{\texttt{S4\_60m + R59 Init}} (3-Seed Mean $\pm$ Std) & \textbf{60.90M} & \textbf{33.56 MB (2.88$\times$)} & \textbf{1.4473$\pm$0.0014} & \textbf{39.25} & \textbf{1.5934$\pm$0.0033} & 86.17$\pm$0.09 & \textbf{1.5204$\pm$0.0015} \\
+\midrule
+\texttt{S0\_260m} ($16\text{L}, d=1024$, GQA-4, Seed 42) & 264.91M & 129.50 MB & 1.4609 & 39.66 & 1.5535 & 86.63 & 1.5072 \\
+\textbf{\texttt{S4\_260m + R59 Init}} ($16\text{L}, d=1024$, GQA-4) & 265.32M & \textbf{66.50 MB (1.95$\times$)} & \textbf{1.4412 (-0.0197)} & \textbf{40.67} & \textbf{1.5306 (-0.0229)} & \textbf{86.71} & \textbf{1.4859 (-0.0213)} \\
+\bottomrule
+\end{tabular}}
+\caption{Exact-parameter ($<0.16\%$ parity) 3-seed $60\text{M}$ statistical proof and $260\text{M}$ scale-up of clean \texttt{S4 + R59 Init} vs.\ \texttt{S0} on real Vietnamese prose + Python stdlib (A100 80 GB). \texttt{S4}'s Macro BPB advantage grows $4.3\times$ with scale ($-0.0050 \to -0.0213$~BPB).}
+\label{tab:r66_scale}
+\end{table}
+
 \begin{figure}[htbp]
 \centering
 \includegraphics[width=\textwidth]{figures/fig4_meiiie_v5_tokenizer_and_32k_roofline.png}

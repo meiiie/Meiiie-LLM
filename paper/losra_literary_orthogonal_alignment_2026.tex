@@ -147,6 +147,26 @@ Three empirical findings emerge from direct quantitative and unedited qualitativ
     \item \textbf{Candid Remaining Failures (No Sugarcoating):} Direct audit also reveals three genuine weaknesses across \emph{all} four 1B arms: (a) greedy decoding still fails the duck-vs.-chicken free-generation trap despite positive pairwise log-probability margins ($+0.84$ to $+1.12$); (b) verbatim classic-novel dialogue SFT injects archaic or terse registers on bare modern greetings (``hi''), showing that modern conversational grounding must balance literary dialogue corpora; and (c) pairwise irony and anti-echo margins remain negative on $4/16$ held-out pairs (final-layer \texttt{VN-RSA-30} centroid probe stays $68.3\%$--$70.0\%$). We export all unedited transcripts into a shuffled blind A/B grading sheet for independent human auditing.
 \end{enumerate}
 
+\paragraph{Targeted Follow-Up (\texttt{R65}): Balanced Modern Vietnamese + Train-Only Contrastive Margin.}
+To test whether those three candid failures are fixable without literary replay, we repeat the exact 4-arm $12\text{L}, r=32$ protocol while balancing verbatim literary dialogues ($35\%$) with modern everyday Vietnamese dialogues ($30\%$, $0\%$ AI slop, runtime-asserted $0\%$ overlap with all eval/blind prompts) and grounded reasoning ($35\%$) plus a train-only pairwise margin hinge ($+0.35\max(0, 1.5 - (\log p_{\mathrm{good}} - \log p_{\mathrm{bad}}))$ on strictly disjoint train pairs, Table~\ref{tab:r65_modern}). All four arms jump held-out verifiable pairwise accuracy from $50.0\% \to \mathbf{81.25\%}$ ($13/16$), and \texttt{LOSRA} again dominates every matched-trace control at larger folded step norms: \texttt{B2\_LOSRA\_Raw} ($\|\Delta W\|_F = 111.93$ vs.\ $83.71$ for \texttt{B1\_Isotropic}, $+33.7\%$) achieves the \textbf{lowest 80-work literary drift ($\Delta L_{\mathrm{lit}} = +0.02675$, $-30.7\%$ vs.\ \texttt{B1}, $-49.5\%$ vs.\ \texttt{B0})} and lowest general drift ($\Delta L_{\mathrm{old}} = +0.02900$); unit-trace \texttt{B3\_LOSRA\_TraceNorm} ($\|\Delta W\|_F = 132.18$ vs.\ $97.41$ for \texttt{B0}, $+35.7\%$) cuts $\Delta L_{\mathrm{lit}}$ by $-21.7\%$ ($+0.04147$ vs.\ $+0.05296$), achieves \textbf{\#1 lexical diversity ($D_2 = 0.9832$ vs.\ $0.8078$ \texttt{B1})}, solves the greedy duck-vs.-chicken trap, refuses the diabetes scam cleanly (while \texttt{B0}/\texttt{B1} both collapse into repetition loops), greets ``hi'' naturally in modern Vietnamese, and produces sharp non-looping satire (while \texttt{B0} loops). Candidly, shrinking grounded transport share from $50\% \to 35\%$ also introduced a trade-off on 1B capacity: \texttt{B2} solved the 1-turn car-wash trap and verbal irony vividly yet misremembered Nam Cao at Turn~7, while \texttt{B3} remembered Nam Cao at Turn~7 yet reverted on the 1-turn car-wash trap, underscoring that $1\text{B}$ models remain data-mix sensitive across competing skills.
+
+\begin{table}[htbp]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lccccccc}
+\toprule
+Balanced Modern + Contrastive 1B Arm (240 steps) & $\operatorname{tr}(P)/d$ & $\|\Delta W\|_F$ & Pairwise Acc $\uparrow$ & $\Delta L_{\mathrm{lit}}$ $\downarrow$ & $\Delta L_{\mathrm{old}}$ $\downarrow$ & $D_2$ $\uparrow$ & Greedy Traps Solved (Duck / Refusal / Hi) \\
+\midrule
+\texttt{B0\_StdLoRA} ($P=I$) & 1.0000 & 97.41 & 81.25\% (13/16) & +0.05296 & +0.05462 & 0.9051 & No / Loops / Off-topic \\
+\texttt{B1\_Isotropic\_MatchedTrace} ($0.635 I$) & 0.6348 & 83.71 & 81.25\% (13/16) & +0.03861 & +0.04186 & 0.8078 & No / Loops / Warm \\
+\textbf{\texttt{B2\_LOSRA\_Raw\_L50}} & \textbf{0.6348} & \textbf{111.93} & 81.25\% (13/16) & \textbf{+0.02675} & \textbf{+0.02900} & 0.9044 & \textbf{Yes} / Refuses / Off-topic (Car-Wash Yes) \\
+\textbf{\texttt{B3\_LOSRA\_TraceNorm\_PureAniso}} & \textbf{1.0000} & \textbf{132.18} & 81.25\% (13/16) & \textbf{+0.04147} & \textbf{+0.03747} & \textbf{0.9832} & \textbf{Yes / Clean Refusal / Natural Modern} \\
+\bottomrule
+\end{tabular}}
+\caption{Balanced modern Vietnamese + train-only contrastive margin follow-up (\texttt{R65}, A100 80 GB, $0\%$ literary prose replay, runtime-verified $0\%$ train/eval overlap). Both \texttt{LOSRA} arms take $+34\%$--$+36\%$ larger folded steps while cutting literary and general drift and eliminating repetition loops seen in \texttt{B0}/\texttt{B1}.}
+\label{tab:r65_modern}
+\end{table}
+
 \section{Limitations and Future Work}
 We explicitly note four boundaries: (1) \textbf{Preservation vs.\ Capability Injection:} \texttt{LOSRA} protects pretrained stylistic manifolds while learning new tasks ($12.1\times$--$14.1\times$ lower $\Delta L_{\mathrm{lit}}$), but cannot conjure commonsense reasoning absent from both base pretraining and alignment data; (2) \textbf{Offline Covariance Memory:} storing 12 dense $5{,}632 \times 5{,}632$ FP32 projectors requires $1.418$~GiB offline (zero inference overhead after folding); (3) \textbf{Blind Human Evaluation:} final stylistic quality judgments require blinded human evaluation across unedited multi-turn transcripts; and (4) \textbf{Scaling:} verifying \texttt{LOSRA} on $7\text{B}$--$70\text{B}$ multilingual models with Kronecker/low-rank sketches remains open.
 

@@ -161,6 +161,18 @@ def test_paper1_ground_truth_numbers_match_json() -> None:
         assert f"{arms['S5_V52_DualShiftStack_Win512_NoPE']['vn_val_bpb']:.4f}" in p1
         assert f"{arms['S6_V52_DualShiftStack_CrossLayerValRes']['macro_bpb']:.4f}" in p1
 
+    r66_path = ROOT / "paper" / "results" / "research66_s4_r59_multiseed_260m_merged.json"
+    if r66_path.exists():
+        r66 = json.loads(r66_path.read_text(encoding="utf-8"))
+        s60 = r66["summary_60m_3seed"]
+        assert f"{s60['S0']['macro_bpb_mean']:.4f}" in p1
+        assert f"{s60['S4']['macro_bpb_mean']:.4f}" in p1
+        assert f"{s60['S4']['vn_bpb_mean']:.4f}" in p1
+        j = r66["jobs"]
+        assert f"{j['S0_260m_s42']['macro_bpb']:.4f}" in p1
+        assert f"{j['S4_260m_s42']['macro_bpb']:.4f}" in p1
+        assert f"{j['S4_260m_s42']['py_val_bpb']:.4f}" in p1
+
 
 def test_paper2_ground_truth_numbers_match_json() -> None:
     p2 = PAPER2.read_text(encoding="utf-8")
@@ -195,6 +207,17 @@ def test_paper2_ground_truth_numbers_match_json() -> None:
         assert f"{arms['H2_SpectralRidge_CrossFormat_12L']['multihop20_direct_zero_shot_pct']:.1f}" in p2
         assert "fig14_r61_messy_multihop.png" in p2
 
+    r64_path = ROOT / "paper" / "results" / "research64_rem_sleep_merged.json"
+    if r64_path.exists():
+        r64 = json.loads(r64_path.read_text(encoding="utf-8"))
+        arms = r64["arms"]
+        assert f"{arms['R0_WakeNREM_Only']['direct_2hop_r61_pct']:.1f}" in p2
+        assert f"{arms['R2_REM_SpectralRidge_NoVerify']['direct_2hop_r61_pct']:.1f}" in p2
+        assert f"{arms['R3_REM_SpectralRidge_Verified']['direct_2hop_r61_pct']:.1f}" in p2
+        assert f"{arms['R3_REM_SpectralRidge_Verified']['direct_2hop_new_paraphrase_pct']:.1f}" in p2
+        assert f"{arms['R3_REM_SpectralRidge_Verified']['dreams_decoy_rejected_pct']:.1f}" in p2
+        assert f"{arms['R3_REM_SpectralRidge_Verified']['d_old_nats']:.5f}" in p2
+
 
 def test_paper3_losra_ground_truth_numbers_match_json() -> None:
     p3 = PAPER3.read_text(encoding="utf-8")
@@ -220,6 +243,17 @@ def test_paper3_losra_ground_truth_numbers_match_json() -> None:
         assert f"{arms['A3_LOSRA_TraceNorm_PureAniso_L50']['delta_lit_80works']:.5f}" in p3
         assert f"{arms['A3_LOSRA_TraceNorm_PureAniso_L50']['distinct_2']:.4f}" in p3
         assert f"{arms['A3_LOSRA_TraceNorm_PureAniso_L50']['verifiable_pairwise_acc_pct']:.2f}" in p3
+
+    r65_path = ROOT / "paper" / "results" / "research65_losra_modern_contrastive_merged.json"
+    if r65_path.exists():
+        r65 = json.loads(r65_path.read_text(encoding="utf-8"))
+        arms = r65["arms"]
+        assert f"{arms['B0_StdLoRA']['delta_lit_80works']:.5f}" in p3
+        assert f"{arms['B1_Isotropic_MatchedTrace_L50']['delta_lit_80works']:.5f}" in p3
+        assert f"{arms['B2_LOSRA_Raw_L50']['delta_lit_80works']:.5f}" in p3
+        assert f"{arms['B3_LOSRA_TraceNorm_PureAniso_L50']['delta_lit_80works']:.5f}" in p3
+        assert f"{arms['B3_LOSRA_TraceNorm_PureAniso_L50']['distinct_2']:.4f}" in p3
+        assert f"{arms['B3_LOSRA_TraceNorm_PureAniso_L50']['verifiable_pairwise_acc_pct']:.2f}" in p3
 
 
 def test_parallel_elasto_vs_stack_elasto_exact_param_parity() -> None:

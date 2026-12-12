@@ -181,6 +181,28 @@ To connect our matched-budget causal study to longer sequential horizons and bin
 \label{tab:horizon1200}
 \end{table}
 
+\section{Breaking the Direct 2-Hop Wall: Replay-Free NREM+REM Artificial Sleep}
+Table~\ref{tab:messy_2hop} exposed a fundamental limit of pure synaptic protection (analogous to NREM sleep): consolidating $A \to B$ in Cycles~0--3 and $B \to C$ in Cycles~6--9 yields $100\%$ exact memory and $100\%$ 2-step CoT reasoning, yet direct 1-step 0-shot recall of $A \to C$ remains low ($20.0\%$). To test whether a $991\text{M}$ model can internalize unseen transitive deductions \emph{without external text replay and without oracle 2-hop labels}, we introduce a second offline stage, \textbf{Replay-Free Generative REM-Sleep Schema Consolidation}, evaluated on the exact 12-cycle suite of Table~\ref{tab:messy_2hop} ($50$ NREM steps/cycle, $90$ REM steps, A100 80 GB). During Cycle~12 (REM), the model receives only $30$ bare entity triggers ($20$ real entities $A_i$ mixed with $10$ \emph{never-seen fake decoy entities} $D_j$, zero ground-truth $B$ or $C$), self-dreams $A \to \hat{B} \to \hat{C}$ purely from its own consolidated weights under two distinct prompt paraphrases, and optionally applies a label-free \textbf{Paraphrase-Agreement + Confidence Gate} ($\hat{B}_1 = \hat{B}_2$, $\hat{C}_1 = \hat{C}_2$, $\min \log p > -0.65$) before folding accepted $(A \to \hat{C})$ schemas via train-disjoint templates (Table~\ref{tab:r64_rem}).
+
+\begin{table}[htbp]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lccccccc}
+\toprule
+1B Sleep Regime (0\% Replay, 0\% 2-Hop Labels) & Direct 2-Hop (\texttt{R61}) & Direct 2-Hop (New P) & CoT 2-Hop & Real Dream Acc & Decoy Rej. & All-60 Exact & $\Delta L_{\text{old}}$ \\
+\midrule
+\texttt{R0\_WakeNREM\_Only} (No REM Sleep) & 35.0\% & 10.0\% & 75.0\% & --- & 100.0\% & 91.67\% & +0.03850 \\
+\texttt{R1\_NaiveREM\_LoRA\_NoVerify} & 50.0\% & 40.0\% & 75.0\% & 15/20 (75.0\%) & 0.0\% (0/10) & 91.67\% & +0.04154 \\
+\texttt{R2\_REM\_SpectralRidge\_NoVerify} & \textbf{70.0\%} & \textbf{45.0\%} & 75.0\% & 15/20 (75.0\%) & 0.0\% (0/10) & 91.67\% & +0.04172 \\
+\textbf{\texttt{R3\_REM\_SpectralRidge\_Verified}} & \textbf{60.0\%} & \textbf{40.0\%} & 70.0\% & \textbf{13/14 (92.9\%)} & \textbf{70.0\% (7/10)} & 90.00\% & \textbf{+0.03976} \\
+\bottomrule
+\end{tabular}}
+\caption{Replay-free two-stage NREM+REM transitive consolidation on real $991\text{M}$ \texttt{Meiiie-1B v4 Base} (A100 80 GB, $20$ cross-cycle 2-hop chains + $10$ never-seen fake decoys, zero raw replay, zero 2-hop labels). Both direct 2-hop prompts use strictly held-out wording never seen during REM consolidation.}
+\label{tab:r64_rem}
+\end{table}
+
+Table~\ref{tab:r64_rem} reveals three decisive findings: (1) \textbf{Replay-Free Transitive Internalization Works:} folding self-dreamed bridges via \texttt{Spectral-Ridge} lifts strictly unseen Direct 0-Shot 2-Hop from $35.0\% \to \mathbf{70.0\%}$ (\texttt{R2}, $+20.0$~pp over LoRA \texttt{R1} $50.0\%$, approaching the $75.0\%$ CoT ceiling in a single forward pass) and lifts brand-new unseen-paraphrase direct 2-hop $4.0\times$--$4.5\times$ ($10.0\% \to 40.0\%$--$45.0\%$); (2) \textbf{Label-Free Self-Verification Blocks Most Hallucinations:} \texttt{R3}'s paraphrase-agreement + log-prob gate achieves \textbf{92.9\% precision on real chains} ($13/14$ true vs.\ $15/20$ unfiltered), rejects \textbf{70.0\% ($7/10$)} of fabricated decoys ($0.0\% \to 70.0\%$, lifting total dream precision $50.0\% \to 76.47\%$), and incurs only $+0.00126$~nats extra prose drift over \texttt{R0} ($+0.03976$ vs.\ $+0.03850$); and (3) \textbf{Candid Failure Mechanism (Relation-Template Over-Generalization):} direct inspection of the $3/10$ slipped decoys shows all three shared a relation phrase with a trained Cycle~0--2 entity (e.g., an unseen metro line triggering a trained rail contractor at $\min \log p = -0.008$), identifying \emph{bidirectional inverse-cycle verification} ($f(A)=B$ and $f^{-1}(B)=A$) as the exact mechanism needed for $100\%$ decoy rejection.
+
 \section{Limitations and Future Directions}
 We highlight four clear boundaries of our current study: (1) \textbf{Offline Covariance Footprint:} maintaining 12 dense $5{,}632 \times 5{,}632$ FP32 covariance matrices costs $1.418$~GiB offline ($7.95$~GB peak training VRAM); scaling to $7\text{B}$--$70\text{B}$ models will require Kronecker or low-rank covariance sketches; (2) \textbf{Closed-Form vs.\ Gradient \texttt{AlphaEdit}:} our matched \texttt{C1} control faithfully incorporates AlphaEdit's frozen $P_0$ and cumulative \texttt{cache\_c} covariance penalty inside identical gradient-step LoRA updates rather than closed-form ROME/MEMIT least-squares solves; benchmarking exact closed-form AlphaEdit on English suites (CounterFact~\cite{meng2022rome}, ZsRE~\cite{levy2017zsre}) and multi-hop MQuAKE~\cite{zhong2023mquake} remains important future work; (3) \textbf{Remaining Format-Shift Headroom:} \texttt{C4\_CrossFormat3x} lifts unseen \texttt{P2} $14.9\times$ to $59.67\%$, leaving $40.3\%$ headroom for richer multi-format consolidation; and (4) \textbf{Companion Post-Training Alignment Study (\texttt{LOSRA}):} applying the same continuous spectral projector $P_{\text{lit}} = (I + \lambda \tilde{C}_{\text{lit}})^{-1}$ to protect pretrained literary style during post-training alignment is under dedicated evaluation with GPU A/B controls and blind human evaluation in a separate companion study.
 
