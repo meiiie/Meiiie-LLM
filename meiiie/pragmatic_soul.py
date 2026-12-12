@@ -175,15 +175,19 @@ def score_pragmatic_soul_reply(
     *,
     category: str = "pragmatic_trap",
     require_nghi_tags: bool = True,
+    floor_only: bool = True,
     expected_keywords: tuple[str, ...] = (),
     forbidden_keywords: tuple[str, ...] = (),
 ) -> dict[str, Any]:
-    """Deterministic multi-axis reward scorer for Stage B1 On-Policy Dr.GRPO/CISPO RL.
+    """Deterministic multi-axis reward scorer for Stage B1 / LOSRA On-Policy RL.
 
-    Returns rewards in [-2.0, +3.0] decomposed cleanly into:
-      - `r_format`: adaptive `<nghi>` tag structure & length discipline
-      - `r_craft`: zero legacy fossilization, zero AI slop, zero preaching, zero em-dash, zero loop
-      - `r_grounding`: real-world keyword signals & zero cross-topic bleed
+    When `floor_only=True` (LOSRA default, anti-Mode-Collapse):
+      - Strictly enforces the **Technical & Reality Floor**: valid tags, zero legacy `sft_v8`
+        fossils, zero corporate AI slop, zero servile groveling, zero memory narration, zero
+        degenerate infinite loops (`rep3 > 0.45`), zero absurd physical/topic-bleed errors.
+      - Preserves **100% Literary & Artistic Freedom**: NO upper word-count cap on prose,
+        NO false penalty on Nam Cao-style deliberate artistic repetition (`rep3 <= 0.45`),
+        and NO forced Western neutrality!
     """
     parsed = parse_nghi_response(raw_output)
     spoken = parsed.spoken_text
@@ -193,7 +197,7 @@ def score_pragmatic_soul_reply(
 
     reasons: list[str] = []
 
-    # 1. Adaptive Thinking Format & Length Discipline
+    # 1. Adaptive Thinking Format & Minimum Substance Floor
     r_format = 0.0
     nghi_words = _word_count(nghi)
     spoken_words = _word_count(spoken)
@@ -211,8 +215,8 @@ def score_pragmatic_soul_reply(
         else:
             r_format -= 0.30
             reasons.append("overthinking_simple_greeting")
-    else:
-        # Pragmatic deliberation mode: concise 10-55 Vietnamese words in <nghi>
+    elif not floor_only:
+        # Strict deliberation length enforcement only when floor_only=False
         if 8 <= nghi_words <= 60:
             r_format += 0.35
         elif nghi_words == 0 and require_nghi_tags:
@@ -221,15 +225,22 @@ def score_pragmatic_soul_reply(
         elif nghi_words > 80:
             r_format -= 0.25
             reasons.append("rambling_nghi")
+    else:
+        # In floor_only mode: reward concise <nghi> without punishing genuine creative voice
+        if 0 < nghi_words <= 70:
+            r_format += 0.25
+        elif nghi_words > 95:
+            r_format -= 0.25
+            reasons.append("rambling_nghi")
 
     if spoken_words < 5:
         r_format -= 0.5
         reasons.append("too_short_reply")
-    elif spoken_words > 140:
+    elif not floor_only and spoken_words > 140:
         r_format -= 0.25
         reasons.append("overly_verbose_reply")
 
-    # 2. Soul Craft & Anti-Fossilization Hygiene
+    # 2. Technical Hygiene Floor (Anti-Fossilization, Anti-Slop, Anti-Degeneration)
     r_craft = 0.6
     hygiene_flags = scan_assistant_turn(spoken, user_prompt, min_chars=8, check_naturalness=False)
     if hygiene_flags:
@@ -254,7 +265,7 @@ def score_pragmatic_soul_reply(
         r_craft -= 0.55
         reasons.append("preaching_cliche")
 
-    # Poke + Fable 5.2 executable soul invariants (demoted from prose into deterministic rewards)
+    # Technical dignity, silent-memory & anti-bot invariants (never restrict Vietnamese literary voice)
     if any(p in spoken_low for p in SERVILITY_APOLOGY_PHRASES):
         r_craft -= 0.65
         reasons.append("servile_apology")
@@ -280,8 +291,10 @@ def score_pragmatic_soul_reply(
         r_craft -= 0.50
         reasons.append(f"prompt_echo_opener:{echo_ratio:.2f}")
 
+    # Distinguish Nam Cao artistic anaphora (rep3 ~ 0.15-0.38) from degenerate infinite loops (> 0.45)!
     rep3 = _ngram_repeat_ratio(spoken, n=3)
-    if rep3 > 0.22:
+    rep_limit = 0.45 if floor_only else 0.22
+    if rep3 > rep_limit:
         r_craft -= 0.7
         reasons.append(f"loop_repeat_3g:{rep3:.2f}")
 
