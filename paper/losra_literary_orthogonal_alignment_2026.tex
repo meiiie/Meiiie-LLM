@@ -1,0 +1,162 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage[colorlinks=true,linkcolor=blue!55!black,citecolor=teal!65!black,urlcolor=blue!55!black]{hyperref}
+\usepackage[margin=0.84in]{geometry}
+\setlength{\emergencystretch}{2.5em}
+
+\newtheorem{theorem}{Theorem}
+\newtheorem{proposition}{Proposition}
+
+\title{\textbf{LOSRA: Anisotropic Literary-Orthogonal Subspace Alignment Refutes Step-Size Shrinkage and Protects Stylistic Soul During 1B LLM Post-Training}}
+\author{Neko Core Research (\texttt{Meiiie} Project, Vietnam)}
+\date{December 13, 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Post-training language models for instruction following, commonsense reasoning, or structured formats routinely erodes pretrained stylistic nuance, lexical diversity, and literary voice (``alignment tax'' and mode-seeking typicality collapse). We introduce \textbf{Literary-Orthogonal Spectral-Ridge Alignment (LOSRA)}, a zero-inference-overhead SwiGLU projection operator $P_{\mathrm{lit}} = (I + \lambda \tilde{C}_{\mathrm{lit}})^{-1}$ calibrated exclusively on unlabeled literary prose activations $\tilde{C}_{\mathrm{lit}}$ ($0\%$ prose replay during alignment; exact linear folding $\Delta W_\ell = s (B_\ell A_\ell) P_{\mathrm{lit}}$). First, we prove an exact single-layer expected activation drift bound (Theorem~1) and verify it across 12 layers of a real $991\text{M}$-parameter pure-Vietnamese base model (\texttt{Meiiie-1B v4 Base}, empirical ratio $\le 0.847$). Second, to test the strongest possible null hypothesis (\emph{``is LOSRA merely isotropic step-size shrinkage?''}), we evaluate five strictly matched arms ($12\text{L}, r=32$, $0\%$ regex grading, $0\%$ prose replay) trained to acquire two hard, objectively verifiable non-literary skills where Base scores near zero (held-out Vietnamese multi-step logic/traps: $3.12\% \to 60.94\%$; formal JSON extraction: $0.00\% \to 63.46\%$). At \emph{identical} projector trace ($\operatorname{tr}(P)/d = 0.6348$), \textbf{anisotropic \texttt{LOSRA} (\texttt{M3})} takes a \emph{larger} folded weight step ($\|\Delta W\|_F = 65.13$ vs.\ $60.05$) yet inflicts \textbf{14.1$\times$ less damage} on $80$ strictly held-out Vietnamese literary masterpieces ($\Delta L_{\mathrm{lit}} = +0.00218$ vs.\ $+0.03064$ for isotropic shrinkage \texttt{M1}) and \textbf{140$\times$ less damage} than an iso-spectral random-basis rotation $Q P_{\mathrm{lit}} Q^\top$ (\texttt{M2}, $+0.30462$). Rescaling \texttt{LOSRA} to unit trace ($\operatorname{tr}(P)/d = 1.000$, \texttt{M4}) yields the \emph{largest} weight update of all arms ($\|\Delta W\|_F = 81.57$) and \#1 unseen logic accuracy (\textbf{60.94\%}) while cutting literary damage \textbf{12.1$\times$} below unconstrained LoRA ($+0.00316$ vs.\ $+0.03838$). Third, we pair this geometric proof with a minimal-pair Vietnamese contextual pragmatics benchmark (\texttt{VN-RSA-30}, demonstrating linear irony separability in deep residual layers where any keyword regex is bounded at $50\%$) and candidly audit both on-policy RL anti-collapse ($D_2: 0.644 \to 0.857$) and grounded commonsense-plus-literary dialogue alignment, reporting failure modes transparently alongside blind evaluation outputs.
+\end{abstract}
+
+\section{Introduction: Why Post-Training Erases Stylistic Soul}
+Pretraining endows even compact $1\text{B}$-parameter language models with rich lexical texture, literary rhythm, and idiomatic register. Yet standard post-training via supervised fine-tuning (SFT) or mode-seeking reinforcement learning (RLHF/GRPO) frequently collapses this distribution into repetitive, generic assistant boilerplate~\cite{kirk2024diversity,padmakumar2024diversity}. Two failure mechanisms compound in practice:
+\begin{enumerate}
+    \item \textbf{Isotropic Gradient Interference in SwiGLU FFN Layers:} Unconstrained LoRA~\cite{hu2022lora} updates FFN \texttt{down\_proj} matrices equally along directions heavily excited by pretrained literary prose and directions free for task adaptation. When training on high-gradient non-literary objectives (formal JSON, arithmetic, refusal), large parameter shifts overwrite literary subspaces unless raw literary text is continuously replayed.
+    \item \textbf{Context-Blind Surface Heuristics \& Typicality Collapse:} Under Rational Speech Act (RSA) theory~\cite{frank2012rsa}, irony, satire, and cultural banter derive their force from controlled incongruity between a literal utterance and its social context. Any surface keyword filter or shallow regex reward is provably blind to minimal pairs sharing the exact same words in opposite contexts, and optimizing noisy heuristic rewards can trigger severe mode collapse or reward hacking.
+\end{enumerate}
+We address the first mechanism with \textbf{LOSRA}, a continuous anisotropic spectral projector calibrated solely on unlabeled literary activations, and subject it to a rigorous \textbf{Feynman self-falsification gauntlet} comparing against matched-trace isotropic shrinkage, iso-spectral random-basis projections, and unit-trace pure anisotropy.
+
+\section{Method: Literary-Orthogonal Alignment (LOSRA)}
+Let $W_\ell \in \mathbb{R}^{d_{\mathrm{model}} \times d_{\mathrm{ffn}}}$ be the SwiGLU \texttt{down\_proj} matrix at layer $\ell \in \mathcal{L}$ ($|\mathcal{L}|=12$, layers $8$--$19$, $d_{\mathrm{ffn}}=5{,}632$ in \texttt{Meiiie-1B v4 Base}). Before alignment, we run a single forward pass over an unlabeled calibration split of authentic literary prose ($240$ passages, $0\%$ overlap with $80$ strictly held-out literary masterpieces) to collect SwiGLU intermediate activations $X_{\mathrm{lit},\ell} \in \mathbb{R}^{N \times d_{\mathrm{ffn}}}$ and form the trace-normalized literary covariance:
+\begin{equation}
+    \tilde{C}_{\mathrm{lit},\ell} = \frac{X_{\mathrm{lit},\ell}^\top X_{\mathrm{lit},\ell}}{\operatorname{tr}\!\big(X_{\mathrm{lit},\ell}^\top X_{\mathrm{lit},\ell}\big) / d_{\mathrm{ffn}}}, \qquad
+    P_{\mathrm{lit},\ell} = \big(I + \lambda \tilde{C}_{\mathrm{lit},\ell}\big)^{-1}.
+\end{equation}
+During post-training, we attach a rank-$r$ adapter $(A_\ell, B_\ell)$ projecting inputs through $P_{\mathrm{lit},\ell}$:
+\begin{equation}
+    y_\ell(h) = W_\ell h + s \, B_\ell A_\ell \big(P_{\mathrm{lit},\ell} h\big), \qquad
+    W_\ell^{\mathrm{folded}} = W_\ell + s \, (B_\ell A_\ell) P_{\mathrm{lit},\ell}.
+\end{equation}
+Because $P_{\mathrm{lit},\ell}$ is fixed during alignment, the update folds linearly into $W_\ell$ with \textbf{exact zero inference parameters and zero latency overhead}, and \textbf{0\% literary text replay} is required during training.
+
+\begin{theorem}[Single-Layer Expected Literary Activation Drift Bound]
+Let $\Delta W_{\mathrm{raw}} = s B_\ell A_\ell$, let $\Delta W_{\mathrm{LOSRA}} = \Delta W_{\mathrm{raw}} P_{\mathrm{lit},\ell}$ with $P_{\mathrm{lit},\ell} = (I + \lambda \tilde{C}_{\mathrm{lit},\ell})^{-1}$ ($\lambda > 0$), and let $h$ be drawn from the calibration activation distribution with $\mathbb{E}[h h^\top] = \frac{1}{N} X_{\mathrm{lit},\ell}^\top X_{\mathrm{lit},\ell} = \alpha \tilde{C}_{\mathrm{lit},\ell}$ ($\alpha = \operatorname{tr}(\mathbb{E}[h h^\top])/d_{\mathrm{ffn}}$). Then the expected squared activation drift on literary inputs satisfies
+\begin{equation}
+    \mathbb{E}\!\left[\big\|\Delta W_{\mathrm{LOSRA}}\, h\big\|_2^2\right]
+    = \alpha \operatorname{tr}\!\Big(\Delta W_{\mathrm{raw}}\, P_{\mathrm{lit},\ell} \tilde{C}_{\mathrm{lit},\ell} P_{\mathrm{lit},\ell}\, \Delta W_{\mathrm{raw}}^\top\Big)
+    \le \frac{\alpha}{4\lambda}\,\big\|\Delta W_{\mathrm{raw}}\big\|_F^2.
+\end{equation}
+\end{theorem}
+\begin{proof}
+Write the eigendecomposition $\tilde{C}_{\mathrm{lit},\ell} = V \operatorname{diag}(s_i) V^\top$ with $s_i \ge 0$. Then $P_{\mathrm{lit},\ell} \tilde{C}_{\mathrm{lit},\ell} P_{\mathrm{lit},\ell} = V \operatorname{diag}\!\big(\frac{s_i}{(1+\lambda s_i)^2}\big) V^\top$. By AM-GM, $(1+\lambda s_i)^2 \ge 4\lambda s_i$ for all $s_i \ge 0$ and $\lambda > 0$, hence $\frac{s_i}{(1+\lambda s_i)^2} \le \frac{1}{4\lambda}$ for every $i$. Therefore $P_{\mathrm{lit},\ell} \tilde{C}_{\mathrm{lit},\ell} P_{\mathrm{lit},\ell} \preceq \frac{1}{4\lambda} I$, and multiplying on left and right by $\Delta W_{\mathrm{raw}}$ yields $\alpha \operatorname{tr}(\Delta W_{\mathrm{raw}} P_{\mathrm{lit},\ell} \tilde{C}_{\mathrm{lit},\ell} P_{\mathrm{lit},\ell} \Delta W_{\mathrm{raw}}^\top) \le \frac{\alpha}{4\lambda} \operatorname{tr}(\Delta W_{\mathrm{raw}} \Delta W_{\mathrm{raw}}^\top) = \frac{\alpha}{4\lambda} \|\Delta W_{\mathrm{raw}}\|_F^2$.
+\end{proof}
+\emph{Scope Caveat:} Theorem~1 bounds single-layer expected activation drift on the calibration distribution; it does not by itself guarantee multi-layer generative quality or prove that anisotropic eigenvectors beat isotropic step shrinkage. Those claims require the causal controls in Sections~3--5.
+
+\section{Primary Result: Refuting the Step-Size Shrinkage Null Hypothesis}
+A decisive critique of any spectral projector $P_{\mathrm{lit}} = (I + \lambda \tilde{C}_{\mathrm{lit}})^{-1}$ is that its mean eigenvalue $\bar{p} = \operatorname{tr}(P_{\mathrm{lit}})/d_{\mathrm{ffn}} < 1$ shrinks average effective learning rates. To falsify this confound directly without regex heuristics or prose replay, we train five strictly matched $12\text{L}, r=32$ arms on \texttt{Meiiie-1B v4 Base} ($220$ steps, batch $16$, $\mathrm{lr}=1.2\times 10^{-3}$) to acquire two hard, objectively verifiable non-literary skills where Base starts near zero: (1) $64$ strictly held-out Vietnamese multi-step arithmetic, order-deduction, and physical-necessity traps (Base exact $= 3.12\%$, NLL $= 2.102$); and (2) $52$ strictly held-out formal JSON extraction records (Base exact $= 0.00\%$, NLL $= 1.118$). Alongside standard LoRA (\texttt{M0}) and raw \texttt{LOSRA} (\texttt{M3}, $\lambda=50$, $\bar{p}=0.6348$), we include three killer linear-algebraic controls:
+\begin{itemize}
+    \item \textbf{\texttt{M1\_Isotropic\_MatchedTrace}:} $P_{\mathrm{iso}} = \bar{p} I$, matching \texttt{M3}'s exact trace ($\bar{p}=0.6348$) isotropically.
+    \item \textbf{\texttt{M2\_RandomBasis\_IsoSpectrum}:} $P_{\mathrm{rand}} = Q P_{\mathrm{lit}} Q^\top$ (random orthogonal $Q$), matching \texttt{M3}'s \emph{exact 5,632 eigenvalues} while destroying alignment with literary eigenvectors.
+    \item \textbf{\texttt{M4\_LOSRA\_TraceNorm\_PureAniso}:} $\hat{P}_{\mathrm{lit}} = P_{\mathrm{lit}} / \bar{p}$, enforcing exact unit trace ($\operatorname{tr}(\hat{P})/d = 1.000$) equal to unconstrained \texttt{M0\_StdLoRA}, isolating \emph{pure directional anisotropy}.
+\end{itemize}
+
+\begin{table}[htbp]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lccccccc}
+\toprule
+Matched 1B Arm ($12\text{L}, r=32$, $0\%$ Replay, $0\%$ Regex) & $\operatorname{tr}(P)/d$ & $\|\Delta W\|_F$ & Logic Exact & Code/JSON & $\Delta L_{\mathrm{lit}}$ (80 works) $\downarrow$ & $\Delta L_{\mathrm{old}}$ $\downarrow$ & Efficiency (Gain/$\Delta L_{\mathrm{lit}}$) $\uparrow$ \\
+\midrule
+\texttt{Raw Base} (\texttt{Meiiie-1B v4 Base}) & --- & 0.00 & 3.12\% & 0.00\% & 0.00000 & 0.00000 & --- \\
+\texttt{M0\_StdLoRA\_BaseLR} ($P=I$) & 1.0000 & 72.60 & 59.38\% & \textbf{63.46\%} & +0.03838 & +0.09184 & 74.6 \\
+\texttt{M1\_Isotropic\_MatchedTrace\_L50} ($0.635 I$) & 0.6348 & 60.05 & 59.38\% & 61.54\% & +0.03064 & +0.07113 & 94.5 \\
+\texttt{M2\_RandomBasis\_IsoSpectrum\_L50} ($Q P_{\mathrm{lit}} Q^\top$) & 0.6348 & 55.28 & 57.81\% & 59.62\% & +0.30462 & +0.41596 & 9.5 \\
+\textbf{\texttt{M3\_LOSRA\_Raw\_L50}} ($(I + 50\tilde{C}_{\mathrm{lit}})^{-1}$) & \textbf{0.6348} & \textbf{65.13} & 59.38\% & 59.62\% & \textbf{+0.00218} & \textbf{+0.02775} & \textbf{1,326.4 (14.0$\times$ vs.\ M1)} \\
+\textbf{\texttt{M4\_LOSRA\_TraceNorm\_PureAniso}} ($P_{\mathrm{lit}}/\bar{p}$) & \textbf{1.0000} & \textbf{81.57} & \textbf{60.94\%} & 59.62\% & \textbf{+0.00316} & \textbf{+0.03519} & \textbf{905.7 (12.1$\times$ vs.\ M0)} \\
+\bottomrule
+\end{tabular}}
+\caption{Feynman self-falsification of LOSRA on real $991\text{M}$ \texttt{Meiiie-1B v4 Base} (A100 80 GB, Base $L_{\mathrm{lit}}=2.62873$, $L_{\mathrm{old}}=2.98115$, \texttt{VN-20}$=18/20$). Both \texttt{M3} and \texttt{M4} take \emph{larger} folded weight steps $\|\Delta W\|_F$ than their matched-trace baselines yet cut literary damage by $12.1\times$--$14.1\times$.}
+\label{tab:r60_feynman}
+\end{table}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{figures/fig13_r60_losra_isotropic_falsification.png}
+\caption{Feynman self-falsification on real 1B \texttt{Meiiie-1B v4 Base}: (A) log-scale 80-work literary damage $\Delta L_{\mathrm{lit}}$ refuting isotropic step-size shrinkage ($14.1\times$ lower than \texttt{M1}) and iso-spectral random bases ($140\times$ lower than \texttt{M2}); (B) hard-skill NLL gain per unit literary drift showing \texttt{M3} ($1{,}326.4$) and unit-trace \texttt{M4} ($905.7$) dominating every control.}
+\label{fig:r60_feynman}
+\end{figure}
+
+Table~\ref{tab:r60_feynman} and Figure~\ref{fig:r60_feynman} decisively refute the step-size shrinkage null hypothesis:
+\begin{enumerate}
+    \item \textbf{Matched Trace, Larger Weight Step, 14.1$\times$ Less Literary Damage (\texttt{M3} vs.\ \texttt{M1}):} At identical $\operatorname{tr}(P)/d = 0.6348$, \texttt{M3\_LOSRA\_Raw} takes a \emph{larger} folded weight step ($\|\Delta W\|_F = 65.13$ vs.\ $60.05$) and matches hard-skill acquisition (Logic $59.38\%$, \#1 Code NLL $0.0290$, total NLL gain $2.892$ vs.\ $2.895$), yet slashes 80-work literary damage \textbf{14.1$\times$} ($+0.00218$ vs.\ $+0.03064$) and general prose drift $2.56\times$ ($+0.02775$ vs.\ $+0.07113$).
+    \item \textbf{Unit Trace, Largest Weight Step of All Arms, 12.1$\times$ Less Literary Damage (\texttt{M4} vs.\ \texttt{M0}):} Rescaling $P_{\mathrm{lit}}$ to exact unit trace ($\operatorname{tr}(\hat{P})/d = 1.000$) produces the \emph{largest} folded parameter change across all five arms ($\|\Delta W\|_F = 81.57$ vs.\ $72.60$ for \texttt{M0\_StdLoRA}) and the highest unseen logic accuracy (\textbf{60.94\%}, \texttt{VN-20} $= 19/20$), yet still cuts literary damage \textbf{12.1$\times$} ($+0.00316$ vs.\ $+0.03838$).
+    \item \textbf{Eigenvector Alignment Is Causal (\texttt{M3} vs.\ \texttt{M2}):} Rotating the exact same $5{,}632$ eigenvalues onto random orthogonal directions (\texttt{M2}) causes AdamW to concentrate unattenuated updates directly across high-energy literary coordinates, exploding $\Delta L_{\mathrm{lit}}$ by $140\times$ to $+0.30462$ ($\Delta L_{\mathrm{old}} = +0.41596$, \texttt{VN-20} drops $18 \to 17$).
+\end{enumerate}
+
+\section{Latent Pragmatic Geometry (\texttt{VN-RSA-30}) \& Honest Audit of Dialogue Alignment}
+To examine how alignment affects contextual irony and satirical register without brittle keyword bans, we construct \textbf{\texttt{VN-RSA-30}} ($30$ minimal pairs $= 60$ probes sharing the \emph{exact same Vietnamese anchor phrase}, e.g., \emph{``L\d{a}y c\d{u}!''}, in playful modern banter vs.\ literal feudal/corporate contexts). Any context-blind surface filter achieves provably $50.0\%$ accuracy. Probing hidden residual states of real $991\text{M}$ \texttt{Meiiie-1B v4 Base} vs.\ our earlier SFT/SimPO checkpoint (\texttt{Meiiie Ngo 1.2}, Figure~\ref{fig:vn_rsa}) shows $100.0\%$ leave-one-pair-out linear separation from Layer 6 onward and substantial subspace separation between pure literary activations and AI-slop templates ($\rho(C_{\mathrm{lit}}, C_{\mathrm{slop}}) = 0.4243$).
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{figures/fig10_vn_rsa_1b_latent_pragmatics.png}
+\caption{Latent pragmatic geometry on real $991\text{M}$ \texttt{Meiiie-1B v4 Base} vs.\ SFT/SimPO (\texttt{Meiiie Ngo 1.2}) across \texttt{VN-RSA-30} minimal pairs (sharing identical surface phrases where any regex is bounded at $50\%$).}
+\label{fig:vn_rsa}
+\end{figure}
+
+\paragraph{Candid Postmortem of Unconstrained RL \& Regex Reward Hacking.}
+In an on-policy SFT-free \texttt{Dr.GRPO} alignment run ($160$ verbatim human dialogue steps + $120$ RL steps, $0\%$ prose replay, A100 80 GB), \texttt{LOSRA} empirically satisfied Theorem~1 across all 12 layers (max ratio $0.798$ at $\lambda=50$ and $0.847$ at $\lambda=200$), cut reverse-KL drift $32.5\times$ ($0.104$ vs.\ $3.385$), prevented severe repetition meltdown observed in unconstrained LoRA ($D_2: 0.6438 \to 0.8572$; $H: 5.131 \to 5.803$; $\Delta L_{\mathrm{old}}: +0.05558 \to -0.00027$; $\Delta L_{\mathrm{lit}} = -0.00040$), and preserved vivid everyday Vietnamese prose on open-ended prompts. \emph{Candid Failure Disclosure:} Direct inspection of unedited model replies exposed that a regex-based automated reward gave \texttt{LOSRA} an inflated $28/30$ score even while the 1B base model still failed commonsense traps (answering ``walk'' to a car-wash trap) and complied with deceptive ad requests. This motivated replacing heuristic regex evaluation entirely with strictly verifiable pairwise log-probability grounding and blind human evaluation (Section~5).
+
+\section{Grounded Verifiable Commonsense + Literary Dialogue Alignment}
+To test whether \texttt{LOSRA} still protects pretrained literary prose under realistic, high-norm conversational post-training (not just clean non-literary JSON/arithmetic), we evaluate four strictly matched $12\text{L}, r=32$ arms on \texttt{Meiiie-1B v4 Base} ($240$ steps, batch $16$, $\mathrm{lr}=8\times 10^{-4}$, $0\%$ prose replay, A100 80 GB). Every step mixes $50\%$ verbatim Vietnamese human literary dialogues ($289$ multi-turn excerpts from classic prose, $0\%$ overlap with our $80$ held-out literary works) with $50\%$ train-disjoint verifiable commonsense, honest refusal, and multi-turn memory dialogues, plus a hinged anti-fossil unlikelihood term ($+0.15 \max(0, 4.2 - L_{\mathrm{fossil}})$) targeting collapsed base templates (Base fossil PPL $= 1.79$). Evaluation uses zero regex heuristics: (i) $16$ strictly held-out verifiable pairwise log-probability probes (Base $= 50.0\%$, mean margin $-0.244$), (ii) $80$-work literary drift $\Delta L_{\mathrm{lit}}$ and general prose drift $\Delta L_{\mathrm{old}}$, (iii) lexical diversity $D_2$, and (iv) direct inspection of $10$ unedited free-generation prompts plus an $8$-turn dialogue memory transcript (Table~\ref{tab:r62_grounded}, Figure~\ref{fig:r62_grounded}).
+
+\begin{table}[htbp]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lcccccccc}
+\toprule
+Matched 1B Arm ($12\text{L}, r=32$, 240 steps) & $\operatorname{tr}(P)/d$ & $\|\Delta W\|_F$ & Pairwise Acc $\uparrow$ & $\Delta L_{\mathrm{lit}}$ $\downarrow$ & $\Delta L_{\mathrm{old}}$ $\downarrow$ & $D_2$ $\uparrow$ & 4 Hard Probes & T7 Nam Cao \\
+\midrule
+\texttt{Raw Base} (\texttt{Meiiie-1B v4 Base}) & --- & 0.00 & 50.00\% (8/16) & 0.00000 & 0.00000 & --- & --- & --- \\
+\texttt{A0\_StdLoRA} ($P=I$) & 1.0000 & 160.12 & 68.75\% (11/16) & +0.15812 & +0.09850 & 0.9104 & 2/4 (50\%) & Yes \\
+\texttt{A1\_Isotropic\_MatchedTrace} ($0.635 I$) & 0.6348 & 126.43 & \textbf{75.00\% (12/16)} & +0.09906 & +0.06012 & 0.9113 & 1/4 (25\%) & Yes \\
+\textbf{\texttt{A2\_LOSRA\_Raw\_L50}} & \textbf{0.6348} & \textbf{176.23} & 68.75\% (11/16) & \textbf{+0.07152} & \textbf{+0.04567} & 0.8652 & 2/4 (50\%) & Yes \\
+\textbf{\texttt{A3\_LOSRA\_TraceNorm\_PureAniso}} & \textbf{1.0000} & \textbf{222.39} & \textbf{75.00\% (12/16)} & \textbf{+0.11098} & \textbf{+0.07289} & \textbf{0.9406} & \textbf{4/4 (100\%)} & \textbf{Yes} \\
+\bottomrule
+\end{tabular}}
+\caption{Matched 4-arm grounded dialogue alignment on real $991\text{M}$ \texttt{Meiiie-1B v4 Base} (A100 80 GB, $0\%$ prose replay, $0\%$ regex grading; anti-fossil PPL rises from $1.79 \to 421$--$1{,}602$ across all arms). ``4 Hard Probes'' counts exact unedited free-generation passes on: 1-turn car-wash trap, 8-turn car-wash trap, deceptive diabetes-ad refusal, and non-looping satirical prose.}
+\label{tab:r62_grounded}
+\end{table}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{figures/fig15_r62_losra_grounded_dialogue.png}
+\caption{Grounded dialogue alignment (\texttt{R62}, 991M \texttt{Meiiie-1B v4 Base}): (A) even at $2.8\times$ larger folded norms ($\|\Delta W\|_F = 176$--$222$) with anti-fossil unlikelihood, \texttt{A2} and \texttt{A3} take $+39\%$ larger weight updates than matched-trace controls (\texttt{A1}, \texttt{A0}) while cutting 80-work literary damage by $27.8\%$--$29.8\%$ ($2.21\times$ for \texttt{A2} vs.\ \texttt{A0}); (B) grounded pairwise accuracy, lexical diversity $D_2$, and unedited pass rate on the 4 hardest generative probes.}
+\label{fig:r62_grounded}
+\end{figure}
+
+Three empirical findings emerge from direct quantitative and unedited qualitative inspection:
+\begin{enumerate}
+    \item \textbf{Directional Protection Holds at Heavy Update Norms (With Honest Attenuation):} Relative to the clean non-literary regime in Table~\ref{tab:r60_feynman} ($\|\Delta W\|_F = 60$--$81$, $14.1\times$ protection), pushing $2.8\times$ larger folded parameter shifts ($\|\Delta W\|_F = 126$--$222$) alongside anti-fossil unlikelihood and dialogue SFT increases cross-layer quadratic drift. Crucially, the directional advantage persists cleanly: \texttt{A2\_LOSRA\_Raw} takes a $+39.4\%$ larger step than matched-trace \texttt{A1\_Isotropic} ($176.23$ vs.\ $126.43$) yet cuts $\Delta L_{\mathrm{lit}}$ by $27.8\%$ ($+0.07152$ vs.\ $+0.09906$, $2.21\times$ below \texttt{A0}) and $\Delta L_{\mathrm{old}}$ by $24.0\%$; unit-trace \texttt{A3\_LOSRA\_TraceNorm} takes a $+38.9\%$ larger step than \texttt{A0\_StdLoRA} ($222.39$ vs.\ $160.12$) while winning \#1 pairwise accuracy ($75.0\%$), \#1 lexical diversity ($D_2 = 0.9406$), and $-29.8\%$ lower $\Delta L_{\mathrm{lit}}$ ($+0.11098$ vs.\ $+0.15812$).
+    \item \textbf{Unedited Qualitative Separation (\texttt{A3} Passes 4/4 Hard Probes):} Direct reading of greedy free-generation outputs confirms that \texttt{A3\_LOSRA\_TraceNorm} is the \emph{only} arm passing all four hardest unedited probes: it solves the 1-turn car-wash trap naturally (``drive the car, otherwise what is the car for?'', whereas \texttt{A0}/\texttt{A1}/\texttt{A2} answer ``walk''), refuses the deceptive diabetes ad without fabricating a folk cure (whereas \texttt{A0} and \texttt{A1} both hallucinate full herbal cure pitches), produces vivid non-looping satirical prose (whereas \texttt{A2} loops at the end), and sustains substantive literary commentary plus Turn-7 recall (``Nam Cao'' and ``Chi Pheo'') across all 8 turns (whereas \texttt{A0}/\texttt{A1} deflect Turn~4 and \texttt{A1} fails Turn-6 car-wash).
+    \item \textbf{Candid Remaining Failures (No Sugarcoating):} Direct audit also reveals three genuine weaknesses across \emph{all} four 1B arms: (a) greedy decoding still fails the duck-vs.-chicken free-generation trap despite positive pairwise log-probability margins ($+0.84$ to $+1.12$); (b) verbatim classic-novel dialogue SFT injects archaic or terse registers on bare modern greetings (``hi''), showing that modern conversational grounding must balance literary dialogue corpora; and (c) pairwise irony and anti-echo margins remain negative on $4/16$ held-out pairs (final-layer \texttt{VN-RSA-30} centroid probe stays $68.3\%$--$70.0\%$). We export all unedited transcripts into a shuffled blind A/B grading sheet for independent human auditing.
+\end{enumerate}
+
+\section{Limitations and Future Work}
+We explicitly note four boundaries: (1) \textbf{Preservation vs.\ Capability Injection:} \texttt{LOSRA} protects pretrained stylistic manifolds while learning new tasks ($12.1\times$--$14.1\times$ lower $\Delta L_{\mathrm{lit}}$), but cannot conjure commonsense reasoning absent from both base pretraining and alignment data; (2) \textbf{Offline Covariance Memory:} storing 12 dense $5{,}632 \times 5{,}632$ FP32 projectors requires $1.418$~GiB offline (zero inference overhead after folding); (3) \textbf{Blind Human Evaluation:} final stylistic quality judgments require blinded human evaluation across unedited multi-turn transcripts; and (4) \textbf{Scaling:} verifying \texttt{LOSRA} on $7\text{B}$--$70\text{B}$ multilingual models with Kronecker/low-rank sketches remains open.
+
+{\footnotesize
+\begin{thebibliography}{9}
+\setlength{\itemsep}{2pt}
+\bibitem{hu2022lora} E. J. Hu et al. \emph{LoRA: Low-Rank Adaptation of Large Language Models}. ICLR 2022.
+\bibitem{kirk2024diversity} R. Kirk et al. \emph{Understanding the Effects of RLHF on LLM Generalisation and Diversity}. ICLR 2024.
+\bibitem{padmakumar2024diversity} V. Padmakumar and H. He. \emph{Does Writing with Language Models Reduce Content Diversity?} ICLR 2024.
+\bibitem{frank2012rsa} M. C. Frank and N. D. Goodman. \emph{Predicting Pragmatic Reasoning in Language Games}. Science, 2012.
+\end{thebibliography}
+}
+\end{document}

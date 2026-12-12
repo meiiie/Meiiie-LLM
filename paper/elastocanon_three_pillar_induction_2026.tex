@@ -15,7 +15,7 @@
 
 \title{\textbf{ElastoCanon and StackElastoCanon: Differentiable $O(Md)$ Push-Down Latches, Fused Triton Register Scans, and Interleaved Window/NoPE-DiffAttn for Hybrid Language Models}}
 \author{Neko Core Research (\texttt{Meiiie} Project, Vietnam)}
-\date{December 12, 2026}
+\date{December 13, 2026}
 
 \begin{document}
 \maketitle
@@ -159,7 +159,7 @@ Model (Trained ONLY at $T=1\text{K}$, $g \in [1,8]$, NO-LINK) & 1K ($g=12$) & 4K
 \begin{figure}[h]
 \centering
 \includegraphics[width=\textwidth]{figures/fig3_stack_elastocanon_and_nope16k_laws.png}
-\caption{Core mechanistic measurements: (A) 3-seed nested depth-2 outer recall, (B) cascade gate telemetry (pending \texttt{ParallelElasto-2} capacity control), (C) zero-shot $16\times$ RULER phase transition via \texttt{NoPE-DiffAttn + Log-N}, and (D) 3-language 12L real induction comparison.}
+\caption{Core mechanistic measurements: (A) 3-seed nested depth-2 outer recall, (B) cascade gate telemetry (evaluated against exact-parameter \texttt{ParallelElasto-2} in Fig.~\ref{fig:falsify}), (C) zero-shot $16\times$ RULER phase transition via \texttt{NoPE-DiffAttn + Log-N}, and (D) 3-language 12L real induction comparison.}
 \label{fig:laws}
 \end{figure}
 
@@ -210,6 +210,26 @@ On unseen real Vietnamese prose haystacks ($V=32{,}768$ \texttt{T4\_CleanSuperBP
 \end{tabular}}
 \caption{Warm-cache 260M multi-domain KV+state vs.\ quality trade-off on Blackwell 96 GB (\texttt{S4} cuts 32K KV+state $5.08\times$ vs.\ \texttt{S0} while accepting a small $+0.0146$ Python / $+0.0051$ Macro BPB gap; single-run estimates).}
 \label{tab:scale260}
+\end{table}
+
+\paragraph{Applying the \texttt{emb\_scale=True, post\_norm=1.0} Init Fix \& Occam's Razor Pruning (\texttt{Meiiie 2 v5.2} Ablation).}
+To test whether the Python gap in Table~\ref{tab:scale260} can be closed at \emph{zero} extra 32K KV bytes, we train four parallel $12\text{L}, d=512$ models ($14.75\text{M}$ real tokens/arm mixing held-out-disjoint Vietnamese prose and Python stdlib, A100 80 GB) with our controlled $2\times 2$ initialization discovery applied (\texttt{emb\_scale=True}, unscaled \texttt{post\_norm=1.0}), comparing \texttt{S0}, clean \texttt{S4}, and two zero-KV extensions: \texttt{S5} (\texttt{+DualShiftStack}, fusing a zero-init 4-tap depthwise conv alongside Layer-0 \texttt{StackElastoCanon-2}) and \texttt{S6} (\texttt{+CrossLayerValRes}, injecting a zero-init gated Layer-0 residual into deeper global NoPE value streams, Table~\ref{tab:r63_v52}). Two crisp findings emerge: (1) under the improved initialization, clean \textbf{\texttt{S4}} overtakes \texttt{S0} on \emph{every} metric at $2.88\times$ smaller 12L 32K KV+state ($33.56$ vs.\ $96.56$~MB), winning \#1 Python BPB (\textbf{1.4344} vs.\ $1.4463$, $-0.0119$~BPB), \#1 Python induction (\textbf{88.23\%} vs.\ $87.84\%$), and \#1 Macro BPB (\textbf{1.4090} vs.\ $1.4179$, $-0.0089$~BPB); (2) by Occam's Razor, \emph{neither} extension beats clean \texttt{S4} on Macro BPB: \texttt{S5} edges Vietnamese BPB to \#1 (\textbf{1.3816}, $43.40\%$ Ind) but loses $+0.0063$~BPB on Python ($1.4407$), while \texttt{S6} (learned $|g_{\mathrm{val}}|=0.0238$) recovers $+0.0011$~BPB on Python ($1.4396$, Macro $1.4108$) without surpassing \texttt{S4}. We therefore prune both extensions and retain clean \texttt{S4} with unscaled post-norm initialization (noting candidly that \texttt{S4} carries $+4.2\%$ more parameters than \texttt{S0}, $60.90\text{M}$ vs.\ $58.44\text{M}$, and verifying this reversal at $260\text{M}+$ multi-seed scale remains open).
+
+\begin{table}[htbp]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lccccccc}
+\toprule
+12L $d=512$ Arm ($14.75\text{M}$ Real VN+PY Tok, A100) & Params & 32K KV+State & VN BPB $\downarrow$ & VN Ind\% $\uparrow$ & PY BPB $\downarrow$ & PY Ind\% $\uparrow$ & Macro BPB $\downarrow$ \\
+\midrule
+\texttt{S0: Canon4 + GDN-1 + Full PRoPE50} & 58.44M & 96.56 MB & 1.3894 & 43.07 & 1.4463 & 87.84 & 1.4179 \\
+\textbf{\texttt{S4: Clean MeiiieV5 (Win512/NoPE + R59 Init)}} & 60.90M & \textbf{33.56 MB (2.88$\times$)} & 1.3836 & 43.26 & \textbf{1.4344} & \textbf{88.23} & \textbf{1.4090} \\
+\texttt{S5: S4 + DualShiftStack (Layer-0 Conv4+Stack2)} & 60.91M & 33.56 MB & \textbf{1.3816} & \textbf{43.40} & 1.4407 & 87.84 & 1.4112 \\
+\texttt{S6: S5 + CrossLayerValRes ($|g_{\mathrm{val}}|=0.0238$)} & 60.91M & 33.56 MB & 1.3820 & 43.25 & 1.4396 & 87.97 & 1.4108 \\
+\bottomrule
+\end{tabular}}
+\caption{Controlled 12L real Vietnamese prose + Python stdlib ablation applying our \texttt{emb\_scale=True, post\_norm=1.0} initialization discovery (A100 80 GB, single seed). Clean \texttt{S4} wins \#1 Macro BPB and \#1 Python BPB, prompting Occam's Razor pruning of \texttt{S5}/\texttt{S6}.}
+\label{tab:r63_v52}
 \end{table}
 
 \begin{figure}[htbp]

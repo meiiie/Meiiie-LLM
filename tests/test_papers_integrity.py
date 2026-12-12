@@ -2,9 +2,10 @@
 
 Prevents LaTeX regressions, cross-paper contamination, overclaimed theorems, invalid baseline
 labels, broken references, missing citations, non-ASCII/em-dash slips, or numeric drift between
-raw experiment JSONs and both standalone A* manuscripts:
+raw experiment JSONs and all three standalone A* manuscripts:
   - Paper 1: `paper/elastocanon_three_pillar_induction_2026.tex`
   - Paper 2: `paper/spectral_ridge_sleep_consolidation_2026.tex`
+  - Paper 3: `paper/losra_literary_orthogonal_alignment_2026.tex`
 """
 from __future__ import annotations
 
@@ -17,6 +18,7 @@ import torch
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 PAPER1 = ROOT / "paper" / "elastocanon_three_pillar_induction_2026.tex"
 PAPER2 = ROOT / "paper" / "spectral_ridge_sleep_consolidation_2026.tex"
+PAPER3 = ROOT / "paper" / "losra_literary_orthogonal_alignment_2026.tex"
 
 
 def _validate_latex_file(path: pathlib.Path, *, min_imgs: int = 1) -> str:
@@ -68,16 +70,23 @@ def _validate_latex_file(path: pathlib.Path, *, min_imgs: int = 1) -> str:
     return txt
 
 
-def test_both_astar_papers_latex_and_reviewer_integrity_guards() -> None:
+def test_all_three_astar_papers_latex_and_reviewer_integrity_guards() -> None:
     p1 = _validate_latex_file(PAPER1, min_imgs=3)
-    p2 = _validate_latex_file(PAPER2, min_imgs=1)
+    p2 = _validate_latex_file(PAPER2, min_imgs=2)
+    p3 = _validate_latex_file(PAPER3, min_imgs=3)
 
-    # Zero figure cross-contamination
+    # Zero figure cross-contamination across all 3 standalone papers
     assert "fig9a_vn_unified_32k_tokenizer.png" in p1
     assert "fig9b_losra" not in p1
     assert "fig9_vn_unified_32k_and_losra_proof.png" not in p1
     assert "fig9a_vn_unified" not in p2
     assert "fig9_vn_unified_32k_and_losra_proof.png" not in p2
+    assert "fig14_r61_messy_multihop.png" in p2
+    assert "fig13_r60_losra_isotropic_falsification.png" in p3
+    assert "fig10_vn_rsa_1b_latent_pragmatics.png" in p3
+    assert "fig15_r62_losra_grounded_dialogue.png" in p3
+    assert "**" not in p3, "Paper 3 contains raw Markdown bold '**'"
+    assert "R62_LIVE_SECTION_PLACEHOLDER" not in p3, "Paper 3 still has unpopulated R62 placeholder"
 
     # Paper 1 reviewer guardrails: no overclaimed Theorem 1 or unproven Token-SNR label
     assert "Fixed-Kernel Binding Horizon" not in p1
@@ -95,6 +104,13 @@ def test_both_astar_papers_latex_and_reviewer_integrity_guards() -> None:
     assert "1.42" in p2
     assert "Scaling Law" not in p2
     assert "Repeat3x" in p2
+
+    # Paper 3 reviewer guardrails: Theorem 1 scope caveat, matched-trace controls, candid failure disclosure
+    assert "Scope Caveat" in p3
+    assert "Isotropic\\_MatchedTrace" in p3
+    assert "RandomBasis\\_IsoSpectrum" in p3
+    assert "Candid Remaining Failures" in p3
+    assert "1.418" in p3
 
 
 def test_paper1_ground_truth_numbers_match_json() -> None:
@@ -135,6 +151,16 @@ def test_paper1_ground_truth_numbers_match_json() -> None:
         assert f"{c10['loss_curve']['s500']:.4f}" in p1
         assert f"{c00['scores']['L32K_g12']:.2f}" in p1
 
+    r63_path = ROOT / "paper" / "results" / "research63_meiiie2_v52_merged.json"
+    if r63_path.exists():
+        r63 = json.loads(r63_path.read_text(encoding="utf-8"))
+        arms = r63["arms"]
+        assert f"{arms['S0_Canon4_GDN1_FullPRoPE50']['macro_bpb']:.4f}" in p1
+        assert f"{arms['S4_V5_Stack2_GDN2_Interleaved_Win512_NoPE']['macro_bpb']:.4f}" in p1
+        assert f"{arms['S4_V5_Stack2_GDN2_Interleaved_Win512_NoPE']['py_val_bpb']:.4f}" in p1
+        assert f"{arms['S5_V52_DualShiftStack_Win512_NoPE']['vn_val_bpb']:.4f}" in p1
+        assert f"{arms['S6_V52_DualShiftStack_CrossLayerValRes']['macro_bpb']:.4f}" in p1
+
 
 def test_paper2_ground_truth_numbers_match_json() -> None:
     p2 = PAPER2.read_text(encoding="utf-8")
@@ -157,6 +183,43 @@ def test_paper2_ground_truth_numbers_match_json() -> None:
         assert f"{regs['C4_SpectralRidge_CrossFormat3x']['unseen_p1_pct']:.2f}" in p2
         assert f"{regs['C4_SpectralRidge_CrossFormat3x']['unseen_p2_pct']:.2f}" in p2
         assert "fig11_matched_300facts_crossformat_causal.png" in p2
+
+    r61_path = ROOT / "paper" / "results" / "research61_messy_multihop_merged.json"
+    if r61_path.exists():
+        r61 = json.loads(r61_path.read_text(encoding="utf-8"))
+        arms = r61["arms"]
+        assert f"{arms['H1_AlphaEdit_WithCacheC_12L']['all60_unseen_p1_pct']:.1f}" in p2
+        assert f"{arms['H2_SpectralRidge_CrossFormat_12L']['all60_unseen_p1_pct']:.1f}" in p2
+        assert f"{arms['H2_SpectralRidge_CrossFormat_12L']['all60_unseen_p2_pct']:.1f}" in p2
+        assert f"{arms['H2_SpectralRidge_CrossFormat_12L']['multihop20_cot_2hop_end2end_pct']:.1f}" in p2
+        assert f"{arms['H2_SpectralRidge_CrossFormat_12L']['multihop20_direct_zero_shot_pct']:.1f}" in p2
+        assert "fig14_r61_messy_multihop.png" in p2
+
+
+def test_paper3_losra_ground_truth_numbers_match_json() -> None:
+    p3 = PAPER3.read_text(encoding="utf-8")
+    assert r"\begin{proof}" in p3
+
+    r60_path = ROOT / "paper" / "results" / "research60_losra_isotropic_falsification_merged.json"
+    if r60_path.exists():
+        r60 = json.loads(r60_path.read_text(encoding="utf-8"))
+        arms = r60["arms"]
+        assert f"{arms['M1_Isotropic_MatchedTrace_L50']['delta_lit_80works']:.5f}" in p3
+        assert f"{arms['M2_RandomBasis_IsoSpectrum_L50']['delta_lit_80works']:.5f}" in p3
+        assert f"{arms['M3_LOSRA_Raw_L50']['delta_lit_80works']:.5f}" in p3
+        assert f"{arms['M4_LOSRA_TraceNorm_PureAniso_L50']['delta_lit_80works']:.5f}" in p3
+        assert f"{arms['M4_LOSRA_TraceNorm_PureAniso_L50']['heldout_logic_exact_pct']:.2f}" in p3
+
+    r62_path = ROOT / "paper" / "results" / "research62_losra_grounded_blind_ab_merged.json"
+    if r62_path.exists():
+        r62 = json.loads(r62_path.read_text(encoding="utf-8"))
+        arms = r62["arms"]
+        assert f"{arms['A0_StdLoRA']['delta_lit_80works']:.5f}" in p3
+        assert f"{arms['A1_Isotropic_MatchedTrace_L50']['delta_lit_80works']:.5f}" in p3
+        assert f"{arms['A2_LOSRA_Raw_L50']['delta_lit_80works']:.5f}" in p3
+        assert f"{arms['A3_LOSRA_TraceNorm_PureAniso_L50']['delta_lit_80works']:.5f}" in p3
+        assert f"{arms['A3_LOSRA_TraceNorm_PureAniso_L50']['distinct_2']:.4f}" in p3
+        assert f"{arms['A3_LOSRA_TraceNorm_PureAniso_L50']['verifiable_pairwise_acc_pct']:.2f}" in p3
 
 
 def test_parallel_elasto_vs_stack_elasto_exact_param_parity() -> None:
