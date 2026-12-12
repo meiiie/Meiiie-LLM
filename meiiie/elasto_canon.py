@@ -330,6 +330,7 @@ class StackElastoCanon(nn.Module):
         tau_max: float = 32.0,
         eps: float = 1e-6,
         use_triton: bool = True,
+        cascade: bool = True,
     ) -> None:
         super().__init__()
         assert n_slots >= 1
@@ -338,6 +339,7 @@ class StackElastoCanon(nn.Module):
         self.rank = rank
         self.eps = eps
         self.use_triton = use_triton
+        self.cascade = cascade
 
         # Shared low-rank bottleneck for all M push-down gates & M readout gates (ultra-compact!)
         self.a_down = nn.Linear(d_model, rank, bias=False)
@@ -397,7 +399,7 @@ class StackElastoCanon(nn.Module):
                 c_new = (1.0 - a_m) * c_prev + a_m * src
                 next_states.append(c_new)
                 out = out + r_m * F.rms_norm(c_prev, (D,), self.slot_norms[m], self.eps)
-                src = c_prev  # Push-down: Slot m+1 receives c_{t-1}^(m)!
+                src = c_prev if self.cascade else x  # cascade=True: push-down; cascade=False: ParallelElasto control!
             return out, next_states
 
         out = x
@@ -407,7 +409,7 @@ class StackElastoCanon(nn.Module):
             r_m = reads[:, :, m, :]
             c_prev = selective_ema_scan(src, a_m, doc_ids=doc_ids, use_triton=self.use_triton)
             out = out + r_m * F.rms_norm(c_prev, (D,), self.slot_norms[m], self.eps)
-            src = c_prev  # Push-down cascade: next slot latches c_{t-1}^(m) when Slot m updates!
+            src = c_prev if self.cascade else x  # cascade=True: push-down; cascade=False: ParallelElasto control!
 
         if self.local_conv is not None:
             out = out + _apply_local_conv4(x, self.local_conv, doc_ids)

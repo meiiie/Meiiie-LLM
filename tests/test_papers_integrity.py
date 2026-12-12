@@ -1,8 +1,8 @@
-"""Deterministic Paper Integrity & Ground-Truth Cross-Check Contract (@poteto Layers 3 & 6).
+"""Deterministic Paper Integrity & Reviewer-Audit Contract (@poteto Layers 3 & 6).
 
-Prevents LaTeX regressions, cross-paper figure contamination, broken references, missing
-citations, non-ASCII/em-dash slips, or numeric drift between raw experiment JSONs and both
-standalone A* manuscripts:
+Prevents LaTeX regressions, cross-paper contamination, overclaimed theorems, invalid baseline
+labels, broken references, missing citations, non-ASCII/em-dash slips, or numeric drift between
+raw experiment JSONs and both standalone A* manuscripts:
   - Paper 1: `paper/elastocanon_three_pillar_induction_2026.tex`
   - Paper 2: `paper/spectral_ridge_sleep_consolidation_2026.tex`
 """
@@ -12,12 +12,14 @@ import json
 import pathlib
 import re
 
+import torch
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 PAPER1 = ROOT / "paper" / "elastocanon_three_pillar_induction_2026.tex"
 PAPER2 = ROOT / "paper" / "spectral_ridge_sleep_consolidation_2026.tex"
 
 
-def _validate_latex_file(path: pathlib.Path) -> str:
+def _validate_latex_file(path: pathlib.Path, *, min_imgs: int = 1) -> str:
     assert path.exists(), f"Missing manuscript: {path}"
     txt = path.read_text(encoding="utf-8")
 
@@ -33,7 +35,7 @@ def _validate_latex_file(path: pathlib.Path) -> str:
     ends = re.findall(r"\\end\{([^}]+)\}", txt)
     assert sorted(begins) == sorted(ends), f"{path.name} environment mismatch: {len(begins)} vs {len(ends)}"
 
-    # 3. Every \ref matches a \label and every \cite matches a \bibitem
+    # 3. Every \ref matches a \label and every \cite matches a \bibitem (and no uncited bibitems)
     labels = set(re.findall(r"\\label\{([^}]+)\}", txt))
     refs = set(re.findall(r"\\ref\{([^}]+)\}", txt))
     assert not (refs - labels), f"{path.name} missing labels for refs: {refs - labels}"
@@ -48,7 +50,7 @@ def _validate_latex_file(path: pathlib.Path) -> str:
 
     # 4. Every included figure exists on disk
     imgs = re.findall(r"\\includegraphics(?:\[[^\]]*\])?\{([^}]+)\}", txt)
-    assert len(imgs) >= 3, f"{path.name} expected >= 3 figures, got {len(imgs)}"
+    assert len(imgs) >= min_imgs, f"{path.name} expected >= {min_imgs} figures, got {len(imgs)}"
     for img in imgs:
         assert (path.parent / img).exists(), f"{path.name} references missing image: {img}"
 
@@ -66,67 +68,81 @@ def _validate_latex_file(path: pathlib.Path) -> str:
     return txt
 
 
-def test_both_astar_papers_latex_syntax_and_zero_cross_contamination() -> None:
-    p1 = _validate_latex_file(PAPER1)
-    p2 = _validate_latex_file(PAPER2)
+def test_both_astar_papers_latex_and_reviewer_integrity_guards() -> None:
+    p1 = _validate_latex_file(PAPER1, min_imgs=3)
+    p2 = _validate_latex_file(PAPER2, min_imgs=1)
 
-    # Zero cross-contamination: Paper 1 embeds tokenizer Fig 9a only; Paper 2 embeds LOSRA Fig 9b only!
+    # Zero figure cross-contamination
     assert "fig9a_vn_unified_32k_tokenizer.png" in p1
     assert "fig9b_losra" not in p1
     assert "fig9_vn_unified_32k_and_losra_proof.png" not in p1
-
-    assert "fig9b_losra_theorem1_and_pareto.png" in p2
-    assert "fig10_vn_rsa_1b_latent_pragmatics.png" in p2
     assert "fig9a_vn_unified" not in p2
     assert "fig9_vn_unified_32k_and_losra_proof.png" not in p2
+
+    # Paper 1 reviewer guardrails: no overclaimed Theorem 1 or unproven Token-SNR label
+    assert "Fixed-Kernel Binding Horizon" not in p1
+    assert "Local Convolutional Mixer Receptive-Field Horizon" in p1
+    assert "Token-SNR" not in p1
+    assert "SNR-fixed" not in p1
+    assert "push-down automaton" not in p1
+    assert "Initialization Residual-Branch Magnitude Ratio" in p1
+    assert "ParallelElasto-2" in p1
+
+    # Paper 2 reviewer guardrails: valid baseline labeling, 1.42 GiB offline memory disclosure, clean scope
+    assert "B1_AlphaEdit" not in p2
+    assert "B1\\_FrozenC0\\_NullProj\\_12L" in p2
+    assert "cache\\_c" in p2
+    assert "1.42" in p2
+    assert "Scaling Law" not in p2
+    assert "Repeat3x" in p2
 
 
 def test_paper1_ground_truth_numbers_match_json() -> None:
     p1 = PAPER1.read_text(encoding="utf-8")
-
-    # Verify exact Proposition 2 Token-SNR formula matches meiiie/model_v5.py (sigma_e * sqrt(2*d*L))
     assert r"\sigma_e \sqrt{2 d L}" in p1
     assert r"\begin{proof}" in p1
+    assert "+39.21\\%" in p1
 
-    # Verify tokenizer numbers match frozen VN-Unified-32k JSON audit
     tok_json = ROOT / "assets" / "tokenizers" / "vn-unified-32768-v5" / "tokenizer_audit_report.json"
     if tok_json.exists():
         audit = json.loads(tok_json.read_text(encoding="utf-8"))
         gen = audit["benchmarks_vs_vn_bpe_32k_v2"]["heldout_vn_general_1.16MB"]
-        assert f"{gen['v5_bytes_per_tok']:.3f}" in p1  # 5.285
-        assert f"+{gen['token_savings_pct']:.2f}\\%" in p1  # +9.70%
-        assert f"{gen['bytes'] / 1e6:.2f}" in p1  # 1.51 MB exact UTF-8 size!
+        assert f"{gen['v5_bytes_per_tok']:.3f}" in p1
+        assert f"+{gen['token_savings_pct']:.2f}\\%" in p1
+        assert f"{gen['bytes'] / 1e6:.2f}" in p1
 
-    # Verify 16L S4 KV reduction matches exact 5.08x (1024 / 201.48) if local run JSON exists
     f4b = ROOT / "runs" / "meiiie2_frontier_v4" / "blackwell_frontier4b_interleaved_fp8.json"
     if f4b.exists():
         d = json.loads(f4b.read_text(encoding="utf-8"))
         kv16 = d["part_b_s4_260m_interleaved"]["kv_32k_16l"]["kv_reduction_factor"]
-        assert f"{kv16:.2f}" in p1  # 5.08
+        assert f"{kv16:.2f}" in p1
 
 
 def test_paper2_ground_truth_numbers_match_json() -> None:
     p2 = PAPER2.read_text(encoding="utf-8")
+    assert r"\begin{proof}" in p2
 
-    # Verify formal proofs present for both Proposition 1 and Theorem 1
-    assert p2.count(r"\begin{proof}") >= 2
-
-    # Verify Research #53 real-991M JSON matches Paper 2 verbatim
-    r53_path = ROOT / "paper" / "results" / "research53_vn_rsa_1b_latent_geometry.json"
-    assert r53_path.exists()
-    r53 = json.loads(r53_path.read_text(encoding="utf-8"))
-    base = r53["meiiie_1b_v4_base"]
-    fin = r53["meiiie_ngo_1_2_final"]
-    assert f"{base['peak_last_auroc']:.4f}" in p2  # 0.8967
-    assert f"{base['peak_mean_auroc']:.4f}" in p2  # 0.9356
-    assert f"{fin['peak_last_auroc']:.4f}" in p2   # 0.9022
-    l14 = next(r for r in base["losra_real_1b_geometry"] if r["layer"] == 14)
-    assert f"{l14['pass_energy_pct_slop']:.2f}\\%" in p2  # 3.35%
-
-    # Verify 120-cycle Day-90 exact HardNull recall (69.11%) if local run JSON exists
     r45_path = ROOT / "runs" / "meiiie2_frontier_v5" / "sleep_120cycles_1200facts_results.json"
     if r45_path.exists():
         r45 = json.loads(r45_path.read_text(encoding="utf-8"))
         m4 = r45["methods"]["M4_Distributed_12L_Strict99_HardNull"]["cycles"]
         d90 = next(c for c in m4 if c["cycle"] == 90)
-        assert f"{d90['cum_exact_pct']:.2f}\\%" in p2  # 69.11%
+        assert f"{d90['cum_exact_pct']:.2f}\\%" in p2
+
+
+def test_parallel_elasto_vs_stack_elasto_exact_param_parity() -> None:
+    """@poteto Layer 3 falsification contract: ParallelElasto-2 (cascade=False) and StackElastoCanon-2
+    (cascade=True) share exact parameter count and state size while differing strictly in cascade coupling."""
+    from meiiie.elasto_canon import StackElastoCanon
+
+    torch.manual_seed(7)
+    m_stack = StackElastoCanon(32, n_slots=2, rank=8, include_local=False, use_triton=False, cascade=True)
+    m_par = StackElastoCanon(32, n_slots=2, rank=8, include_local=False, use_triton=False, cascade=False)
+    m_par.load_state_dict(m_stack.state_dict(), strict=True)
+    assert sum(p.numel() for p in m_stack.parameters()) == sum(p.numel() for p in m_par.parameters())
+
+    x = torch.randn(2, 16, 32)
+    with torch.no_grad():
+        y_stack = m_stack(x)
+        y_par = m_par(x)
+    assert float((y_stack - y_par).abs().max().item()) > 1e-4

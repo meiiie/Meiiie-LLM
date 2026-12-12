@@ -166,7 +166,7 @@ def build_fig9a_tokenizer(audit: dict) -> None:
     ax.set_xticklabels(labels, fontsize=8.3)
     ax.set_ylabel("Token Savings vs Legacy v4 (%)")
     ax.set_ylim(-14.5, 48.0)
-    ax.set_title("(B) Token Savings: BiWord Fix vs Naive Stage-2 Regression")
+    ax.set_title("(B) Token Savings vs Legacy v4 (VN Inflation vs Code Gain)")
     ax.legend(loc="upper left", frameon=True, facecolor="#FFFFFF", framealpha=0.95, fontsize=7.6)
 
     fig.suptitle(
