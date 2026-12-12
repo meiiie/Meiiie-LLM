@@ -129,6 +129,17 @@ def test_paper2_ground_truth_numbers_match_json() -> None:
         d90 = next(c for c in m4 if c["cycle"] == 90)
         assert f"{d90['cum_exact_pct']:.2f}\\%" in p2
 
+    r55_path = ROOT / "paper" / "results" / "research55_paper2_matched_300facts.json"
+    if r55_path.exists():
+        r55 = json.loads(r55_path.read_text(encoding="utf-8"))
+        regs = r55["regimes"]
+        assert f"{regs['C1_AlphaEdit_WithCacheC_12L']['exact_pct']:.2f}" in p2
+        assert f"{regs['C2_SpectralRidge_1View_Repeat3x']['unseen_p1_pct']:.2f}" in p2
+        assert f"{regs['C3_SpectralRidge_MultiView3x']['unseen_p1_pct']:.2f}" in p2
+        assert f"{regs['C4_SpectralRidge_CrossFormat3x']['unseen_p1_pct']:.2f}" in p2
+        assert f"{regs['C4_SpectralRidge_CrossFormat3x']['unseen_p2_pct']:.2f}" in p2
+        assert "fig11_matched_300facts_crossformat_causal.png" in p2
+
 
 def test_parallel_elasto_vs_stack_elasto_exact_param_parity() -> None:
     """@poteto Layer 3 falsification contract: ParallelElasto-2 (cascade=False) and StackElastoCanon-2
