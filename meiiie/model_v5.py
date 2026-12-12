@@ -61,11 +61,15 @@ class MeiiieV5Config:
     micro_anchor_heads: int = 2
     micro_anchor_kv_heads: int = 1
     micro_anchor_zero_init: bool = True
+    micro_anchor_rope_fraction: float | None = None  # None=inherit rope_fraction; 0.5=Selective Local-RoPE!
+    micro_anchor_window: int = 0       # 0=full causal; >0 (e.g. 256/512)=O(T*W) causal sliding window!
     # Stability & Long-Context (LFM3 + Qwen4 + Research #42 NoPE-DiffAttn + Log-N)
     use_sandwich_norm: bool = True
     use_emb_scale: bool = True         # Gemma-2 sqrt(d_model) token-identity residual SNR guard!
     use_qk_norm: bool = True
-    rope_fraction: float = 0.0         # 0.0 = Pure NoPE on deep Diff-GQA (94.9%-99.6% zero-shot 16K!)
+    rope_fraction: float = 0.0         # 0.0 = Pure NoPE on deep Diff-GQA (94.9%-100% zero-shot 16K/32K!)
+    attn_interleave_local_window: int = 0  # >0 (e.g. 512): interleave 50% Local-Window RoPE / 50% Global NoPE!
+    attn_local_rope_fraction: float = 0.5  # RoPE fraction for interleaved local-window attention layers
     use_logn_scale: bool = True        # Log-N query scaling beyond logn_train_len for OOD length
     logn_train_len: int = 2048
     rope_theta: float = 100_000.0
@@ -107,6 +111,12 @@ class MeiiieV5Config:
     def rope_dim(self) -> int:
         rd = int(self.head_dim * self.rope_fraction)
         return max(2, rd - (rd % 2)) if self.rope_fraction > 0 else 0
+
+    @property
+    def micro_rope_dim(self) -> int:
+        rf = self.rope_fraction if self.micro_anchor_rope_fraction is None else self.micro_anchor_rope_fraction
+        rd = int(self.head_dim * rf)
+        return max(2, rd - (rd % 2)) if rf > 0 else 0
 
     def is_attn_layer(self, layer_idx: int) -> bool:
         return (layer_idx + 1) % self.attn_every == 0
@@ -245,15 +255,48 @@ def build_doc_causal_mask(doc_ids: torch.Tensor | None) -> torch.Tensor | None:
     return (same & causal[None, :, :]).unsqueeze(1)
 
 
+def _causal_window_sdpa(
+    q: torch.Tensor,
+    k: torch.Tensor,
+    v: torch.Tensor,
+    attn_mask: torch.Tensor | None,
+    window: int,
+) -> torch.Tensor:
+    """Exact O(T * W) causal sliding-window SDPA (zero O(T^2) mask blowup at 16K/32K!)."""
+    _B, _H, T, _D = q.shape
+    if window <= 0 or T <= window:
+        return F.scaled_dot_product_attention(q, k, v, attn_mask=attn_mask, is_causal=(attn_mask is None))
+    if T <= 2048:
+        pos = torch.arange(T, device=q.device)
+        diff = pos[:, None] - pos[None, :]
+        win_m = (diff >= 0) & (diff < window)
+        m = win_m.unsqueeze(0).unsqueeze(0) if attn_mask is None else (attn_mask & win_m.unsqueeze(0).unsqueeze(0))
+        return F.scaled_dot_product_attention(q, k, v, attn_mask=m, is_causal=False)
+    chunks = []
+    for s in range(0, T, window):
+        e = min(T, s + window)
+        ks = max(0, s - (window - 1))
+        q_pos = torch.arange(s, e, device=q.device)[:, None]
+        k_pos = torch.arange(ks, e, device=q.device)[None, :]
+        diff = q_pos - k_pos
+        win_m = ((diff >= 0) & (diff < window)).unsqueeze(0).unsqueeze(0)
+        if attn_mask is not None:
+            win_m = win_m & attn_mask[:, :, s:e, ks:e]
+        chunks.append(F.scaled_dot_product_attention(q[:, :, s:e, :], k[:, :, ks:e, :], v[:, :, ks:e, :], attn_mask=win_m, is_causal=False))
+    return torch.cat(chunks, dim=2)
+
+
 class PartialRoPEMicroAnchor(nn.Module):
-    """Lightweight Layer-0 Differential Attention Micro-Anchor with Partial-RoPE 50% + QK-Norm."""
+    """Lightweight Layer-0 Differential Attention Micro-Anchor with Selective Local-Window Partial-RoPE + QK-Norm."""
 
     def __init__(self, cfg: MeiiieV5Config) -> None:
         super().__init__()
         self.nh = cfg.micro_anchor_heads
         self.nkv = cfg.micro_anchor_kv_heads
         self.hd = cfg.head_dim
-        self.rope_dim = cfg.rope_dim
+        self.rope_dim = cfg.micro_rope_dim
+        self.rope_theta = cfg.rope_theta
+        self.window = int(cfg.micro_anchor_window)
         self.inner = self.nh * self.hd
         self.use_qk_norm = cfg.use_qk_norm
         if self.use_qk_norm:
@@ -269,6 +312,9 @@ class PartialRoPEMicroAnchor(nn.Module):
         self.lam = nn.Parameter(torch.full((self.nh,), 0.4))
         self.subnorm = RMSNorm(self.hd, cfg.rms_norm_eps)
         self.scale = nn.Parameter(torch.tensor(0.25))
+        m_cos, m_sin = build_partial_rope(cfg.max_seq_len, self.rope_dim, cfg.rope_theta)
+        self.register_buffer("micro_cos", m_cos, persistent=False)
+        self.register_buffer("micro_sin", m_sin, persistent=False)
 
     def _prep(self, t: torch.Tensor, h: int, norm: RMSNorm | None, cos: torch.Tensor, sin: torch.Tensor) -> torch.Tensor:
         B, T, _ = t.shape
@@ -276,6 +322,15 @@ class PartialRoPEMicroAnchor(nn.Module):
         if norm is not None:
             y = norm(y)
         return apply_partial_rope(y.transpose(1, 2), cos, sin, self.rope_dim)
+
+    def _window_sdpa(
+        self,
+        q: torch.Tensor,
+        k: torch.Tensor,
+        v: torch.Tensor,
+        attn_mask: torch.Tensor | None,
+    ) -> torch.Tensor:
+        return _causal_window_sdpa(q, k, v, attn_mask, self.window)
 
     def forward(
         self,
@@ -288,32 +343,46 @@ class PartialRoPEMicroAnchor(nn.Module):
         rep = self.nh // self.nkv
         qn = self.q_norm if self.use_qk_norm else None
         kn = self.k_norm if self.use_qk_norm else None
+        if self.rope_dim > 0:
+            if T > self.micro_cos.size(0):
+                m_cos, m_sin = build_partial_rope(T, self.rope_dim, self.rope_theta, device=x.device)
+            else:
+                m_cos, m_sin = self.micro_cos, self.micro_sin
+        else:
+            m_cos, m_sin = cos, sin
         q1, q2 = self.q_proj(x).chunk(2, dim=-1)
         k1, k2 = self.k_proj(x).chunk(2, dim=-1)
-        q1 = self._prep(q1, self.nh, qn, cos, sin)
-        q2 = self._prep(q2, self.nh, qn, cos, sin)
-        k1 = self._prep(k1, self.nkv, kn, cos, sin).repeat_interleave(rep, dim=1)
-        k2 = self._prep(k2, self.nkv, kn, cos, sin).repeat_interleave(rep, dim=1)
+        q1 = self._prep(q1, self.nh, qn, m_cos, m_sin)
+        q2 = self._prep(q2, self.nh, qn, m_cos, m_sin)
+        k1 = self._prep(k1, self.nkv, kn, m_cos, m_sin).repeat_interleave(rep, dim=1)
+        k2 = self._prep(k2, self.nkv, kn, m_cos, m_sin).repeat_interleave(rep, dim=1)
         v = self.v_proj(x).view(B, T, self.nkv, self.hd).transpose(1, 2).repeat_interleave(rep, dim=1)
-        is_causal = attn_mask is None
-        a1 = F.scaled_dot_product_attention(q1, k1, v, attn_mask=attn_mask, is_causal=is_causal)
-        a2 = F.scaled_dot_product_attention(q2, k2, v, attn_mask=attn_mask, is_causal=is_causal)
+        a1 = self._window_sdpa(q1, k1, v, attn_mask)
+        a2 = self._window_sdpa(q2, k2, v, attn_mask)
         lam = torch.sigmoid(self.lam)[None, :, None, None].to(a1.dtype)
         diff = self.subnorm((a1 - lam * a2).transpose(1, 2)).contiguous().view(B, T, self.inner)
         return self.scale * self.o_proj(diff * torch.sigmoid(self.g_proj(x)))
 
 
 class DiffGatedGQA(nn.Module):
-    """Differential Gated GQA with QK-Norm and Partial-RoPE 50% (25% deep attention layers)."""
+    """Differential Gated GQA with QK-Norm, Global NoPE + Log-N, and optional Interleaved Local-Window RoPE."""
 
-    def __init__(self, cfg: MeiiieV5Config) -> None:
+    def __init__(self, cfg: MeiiieV5Config, layer_idx: int = 0) -> None:
         super().__init__()
         self.nh = cfg.n_heads
         self.nkv = cfg.n_kv_heads
         self.hd = cfg.head_dim
-        self.rope_dim = cfg.rope_dim
+        self.rope_theta = cfg.rope_theta
+        attn_ord = ((layer_idx + 1) // max(1, cfg.attn_every)) - 1
+        self.is_local_interleaved = (cfg.attn_interleave_local_window > 0) and (attn_ord % 2 == 0)
+        self.window = int(cfg.attn_interleave_local_window) if self.is_local_interleaved else 0
+        if self.is_local_interleaved:
+            rd = int(self.hd * cfg.attn_local_rope_fraction)
+            self.rope_dim = max(2, rd - (rd % 2)) if cfg.attn_local_rope_fraction > 0 else 0
+        else:
+            self.rope_dim = cfg.rope_dim
         self.use_qk_norm = cfg.use_qk_norm
-        self.use_logn_scale = cfg.use_logn_scale
+        self.use_logn_scale = cfg.use_logn_scale and (not self.is_local_interleaved)
         self.logn_train_len = cfg.logn_train_len
         if self.use_qk_norm:
             self.q_norm = RMSNorm(self.hd, cfg.rms_norm_eps)
@@ -325,6 +394,13 @@ class DiffGatedGQA(nn.Module):
         self.o_proj = nn.Linear(cfg.d_model, cfg.d_model, bias=False)
         self.lam = nn.Parameter(torch.full((self.nh,), 0.4))
         self.subnorm = RMSNorm(self.hd, cfg.rms_norm_eps)
+        if self.is_local_interleaved and self.rope_dim > 0:
+            l_cos, l_sin = build_partial_rope(cfg.max_seq_len, self.rope_dim, cfg.rope_theta)
+            self.register_buffer("local_cos", l_cos, persistent=False)
+            self.register_buffer("local_sin", l_sin, persistent=False)
+        else:
+            self.local_cos = None
+            self.local_sin = None
 
     def _prep(
         self,
@@ -359,16 +435,22 @@ class DiffGatedGQA(nn.Module):
         if self.use_logn_scale and T > self.logn_train_len:
             pos = torch.arange(1, T + 1, device=x.device, dtype=torch.float32).clamp_min(float(self.logn_train_len))
             q_scale = torch.sqrt(torch.log(pos) / math.log(float(self.logn_train_len))).view(1, 1, T, 1).to(x.dtype)
+        if self.local_cos is not None:
+            if T > self.local_cos.size(0):
+                u_cos, u_sin = build_partial_rope(T, self.rope_dim, self.rope_theta, device=x.device)
+            else:
+                u_cos, u_sin = self.local_cos, self.local_sin
+        else:
+            u_cos, u_sin = cos, sin
         q1, q2 = self.q_proj(x).chunk(2, dim=-1)
         k1, k2 = self.k_proj(x).chunk(2, dim=-1)
-        q1 = self._prep(q1, self.nh, qn, cos, sin, q_scale)
-        q2 = self._prep(q2, self.nh, qn, cos, sin, q_scale)
-        k1 = self._prep(k1, self.nkv, kn, cos, sin).repeat_interleave(rep, dim=1)
-        k2 = self._prep(k2, self.nkv, kn, cos, sin).repeat_interleave(rep, dim=1)
+        q1 = self._prep(q1, self.nh, qn, u_cos, u_sin, q_scale)
+        q2 = self._prep(q2, self.nh, qn, u_cos, u_sin, q_scale)
+        k1 = self._prep(k1, self.nkv, kn, u_cos, u_sin).repeat_interleave(rep, dim=1)
+        k2 = self._prep(k2, self.nkv, kn, u_cos, u_sin).repeat_interleave(rep, dim=1)
         v = self.v_proj(x).view(B, T, self.nkv, self.hd).transpose(1, 2).repeat_interleave(rep, dim=1)
-        is_causal = attn_mask is None
-        a1 = F.scaled_dot_product_attention(q1, k1, v, attn_mask=attn_mask, is_causal=is_causal)
-        a2 = F.scaled_dot_product_attention(q2, k2, v, attn_mask=attn_mask, is_causal=is_causal)
+        a1 = _causal_window_sdpa(q1, k1, v, attn_mask, self.window)
+        a2 = _causal_window_sdpa(q2, k2, v, attn_mask, self.window)
         lam = torch.sigmoid(self.lam)[None, :, None, None].to(a1.dtype)
         diff = self.subnorm((a1 - lam * a2).transpose(1, 2)).contiguous().view(B, T, D)
         return self.o_proj(diff * torch.sigmoid(self.g_proj(x)))
@@ -787,7 +869,7 @@ class MeiiieV5Block(nn.Module):
             nn.init.zeros_(self.canon4.weight)
 
         self.micro_anchor = PartialRoPEMicroAnchor(cfg) if (layer_idx == 0 and cfg.use_micro_anchor_l0) else None
-        self.mixer = DiffGatedGQA(cfg) if self.is_attn else PartialGaugeGDN(cfg)
+        self.mixer = DiffGatedGQA(cfg, layer_idx=layer_idx) if self.is_attn else PartialGaugeGDN(cfg)
         self.engram = (
             DualOrderEngram(cfg.d_model, cfg.engram_buckets, cfg.engram_dim, cfg.rms_norm_eps)
             if (cfg.use_engram and layer_idx in cfg.engram_layers)
@@ -984,9 +1066,16 @@ class MeiiieV5(nn.Module):
         n_attn = sum(1 for i in range(cfg.n_layers) if cfg.is_attn_layer(i))
         n_gdn = cfg.n_layers - n_attn
         # Diff-GQA stores 2K (k1, k2) + 1V = 3 * n_kv_heads * head_dim per token per attn layer
-        kv_bytes_attn = batch_size * n_attn * seq_len * (3 * cfg.n_kv_heads * cfg.head_dim) * dtype_bytes
+        if cfg.attn_interleave_local_window > 0:
+            n_local_a = (n_attn + 1) // 2
+            n_global_a = n_attn - n_local_a
+            eff_len = n_global_a * seq_len + n_local_a * min(seq_len, cfg.attn_interleave_local_window)
+            kv_bytes_attn = batch_size * eff_len * (3 * cfg.n_kv_heads * cfg.head_dim) * dtype_bytes
+        else:
+            kv_bytes_attn = batch_size * n_attn * seq_len * (3 * cfg.n_kv_heads * cfg.head_dim) * dtype_bytes
+        micro_len = min(seq_len, cfg.micro_anchor_window) if cfg.micro_anchor_window > 0 else seq_len
         kv_bytes_micro = (
-            batch_size * seq_len * (3 * cfg.micro_anchor_kv_heads * cfg.head_dim) * dtype_bytes
+            batch_size * micro_len * (3 * cfg.micro_anchor_kv_heads * cfg.head_dim) * dtype_bytes
             if cfg.use_micro_anchor_l0
             else 0
         )

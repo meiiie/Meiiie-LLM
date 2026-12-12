@@ -187,3 +187,54 @@ def test_meiiie_v5_layer0_token_identity_snr_and_init_loss() -> None:
     assert abs(float(out["main_loss"].item()) - expected_ce) < 0.8, (
         f"Init CE loss {out['main_loss'].item():.3f} drifted far from ln(V)={expected_ce:.3f}"
     )
+
+
+def test_selective_local_window_rope_micro_anchor_causality_and_window_bound() -> None:
+    """@poteto Layer-3 guard: Local-Window RoPE MicroAnchor cannot attend beyond W tokens and keeps O(1) KV."""
+    torch.manual_seed(91)
+    cfg = get_v5_preset("meiiie2-micro")
+    cfg.rope_fraction = 0.0
+    cfg.micro_anchor_rope_fraction = 0.5
+    cfg.micro_anchor_window = 8
+    cfg.micro_anchor_zero_init = False
+    m = MeiiieV5(cfg)
+    assert m.cfg.rope_dim == 0
+    assert m.cfg.micro_rope_dim > 0
+    ma = m.blocks[0].micro_anchor
+    assert ma is not None
+    x1 = torch.randn(1, 20, cfg.d_model)
+    x2 = x1.clone()
+    x2[:, 0, :] += 10.0  # Perturb token 0 (distance >= 8 from positions 8..19!)
+    with torch.no_grad():
+        y1 = ma(x1, m.rope_cos, m.rope_sin)
+        y2 = ma(x2, m.rope_cos, m.rope_sin)
+    # Positions 0..7 MUST see token 0; positions 8..19 MUST have exact 0.0 leakage from token 0!
+    assert (y1[:, :8] - y2[:, :8]).abs().max().item() > 1e-4
+    assert (y1[:, 8:] - y2[:, 8:]).abs().max().item() < 1e-6
+    mem = m.estimate_inference_memory_mb(seq_len=32768)
+    assert mem["kv_reduction_factor"] > 2.0
+
+
+def test_interleaved_local_window_rope_and_global_nope_kv_and_causality() -> None:
+    """@poteto Layer-3 guard: Interleaved 50% Local-Window RoPE / 50% Global NoPE preserves window bound & 4x+ KV cut."""
+    torch.manual_seed(92)
+    cfg = get_v5_preset("meiiie2-micro")
+    cfg.rope_fraction = 0.0
+    cfg.micro_anchor_window = 16
+    cfg.attn_interleave_local_window = 16
+    cfg.attn_local_rope_fraction = 0.5
+    m = MeiiieV5(cfg)
+    # Layer 3 = attn_ord 0 (local window + RoPE); Layer 7 = attn_ord 1 (global Pure NoPE!)
+    assert m.blocks[3].mixer.is_local_interleaved is True
+    assert m.blocks[3].mixer.rope_dim > 0
+    assert m.blocks[7].mixer.is_local_interleaved is False
+    assert m.blocks[7].mixer.rope_dim == 0
+    x1 = torch.randn(1, 24, cfg.d_model)
+    x2 = x1.clone()
+    x2[:, 0, :] += 10.0
+    with torch.no_grad():
+        y1 = m.blocks[3].mixer(x1, m.rope_cos, m.rope_sin)
+        y2 = m.blocks[3].mixer(x2, m.rope_cos, m.rope_sin)
+    assert (y1[:, 16:] - y2[:, 16:]).abs().max().item() < 1e-6
+    mem = m.estimate_inference_memory_mb(seq_len=32768)
+    assert mem["kv_reduction_factor"] >= 4.0, f"Expected >=4x KV reduction, got {mem}"
