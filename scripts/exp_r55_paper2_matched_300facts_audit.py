@@ -191,11 +191,15 @@ class MatchedConsolidationWrapper(nn.Module):
         return out + ad_out.to(out.dtype)
 
     def cache_c_penalty(self) -> torch.Tensor:
-        """Quadratic penalty tr(Delta_W * cache_c * Delta_W^T) preventing overwrite of prior edits under AlphaEdit cache_c."""
-        ba = (self.adapter.B.weight.float() @ self.adapter.A.weight.float()) * self.scale
+        """Exact quadratic penalty tr(Delta_W * cache_c * Delta_W^T) / d_out via low-rank trace identity:
+        tr((B A_proj) C (B A_proj)^T) = tr((B^T B) (A_proj C A_proj^T)) — 128x faster & exact."""
+        a = self.adapter.A.weight.float()  # [r, d_in]
+        b = self.adapter.B.weight.float()  # [d_out, r]
         q = self.adapter.q_basis.float()
-        dw = (ba - (ba @ q) @ q.T) if q.numel() > 0 else ba
-        return ((dw @ self.cache_c) * dw).sum() / max(1.0, float(dw.size(0)))
+        a_proj = (a - (a @ q) @ q.T) if q.numel() > 0 else a
+        gram_b = b.T @ b  # [r, r]
+        gram_a = (a_proj @ self.cache_c) @ a_proj.T  # [r, r]
+        return (self.scale ** 2) * (gram_b * gram_a).sum() / max(1.0, float(b.size(0)))
 
 
 @torch.no_grad()
@@ -261,6 +265,19 @@ def eval_per_fact_binary(model: MeiiieV2, tok: Tokenizer, facts: list[dict], pro
     return hits
 
 
+@torch.no_grad()
+def eval_prose_loss(model: MeiiieV2, eval_xs: torch.Tensor, device: str) -> float:
+    model.eval()
+    losses = []
+    for s in range(0, eval_xs.size(0), 4):
+        bx = eval_xs[s : s + 4]
+        with _autocast(device):
+            res = model(bx[:, :-1], targets=bx[:, 1:], respect_doc_boundaries=False)
+            loss = res[1] if isinstance(res, tuple) else res["loss"]
+        losses.append(float(loss.item()))
+    return sum(losses) / max(1, len(losses))
+
+
 def run_matched_regime(
     name: str,
     mode: str,
@@ -270,6 +287,8 @@ def run_matched_regime(
     tok: Tokenizer,
     days: list[list[dict]],
     anchor_xs: torch.Tensor,
+    eval_prose_xs: torch.Tensor,
+    base_prose_loss: float,
     *,
     layer_ids: list[int],
     fixed_steps_per_cycle: int = 60,
@@ -279,6 +298,8 @@ def run_matched_regime(
     device: str = "cuda",
 ) -> dict:
     t0 = time.perf_counter()
+    if device.startswith("cuda"):
+        torch.cuda.reset_peak_memory_stats()
     torch.manual_seed(20261212)
     dtype = torch.bfloat16 if device.startswith("cuda") else torch.float32
     model = MeiiieV2(cfg).to(device=device, dtype=dtype)
@@ -375,6 +396,8 @@ def run_matched_regime(
     exact_bin = eval_per_fact_binary(model, tok, all_facts, "prompt", device)
     p1_bin = eval_per_fact_binary(model, tok, all_facts, "unseen_p1", device)
     p2_bin = eval_per_fact_binary(model, tok, all_facts, "unseen_p2", device)
+    final_prose_loss = eval_prose_loss(model, eval_prose_xs, device)
+    d_old = round(final_prose_loss - base_prose_loss, 5)
     peak_vram_gb = round(torch.cuda.max_memory_allocated() / (1024 ** 3), 2) if device.startswith("cuda") else 0.0
 
     out = {
@@ -385,6 +408,9 @@ def run_matched_regime(
         "total_supervised_tokens": total_supervised_tokens,
         "offline_cov_state_gib": cov_state_gib,
         "peak_vram_gb": peak_vram_gb,
+        "base_prose_loss": round(base_prose_loss, 5),
+        "final_prose_loss": round(final_prose_loss, 5),
+        "d_old_nats": d_old,
         "exact_pct": round(100.0 * sum(exact_bin) / len(exact_bin), 2),
         "unseen_p1_pct": round(100.0 * sum(p1_bin) / len(p1_bin), 2),
         "unseen_p2_pct": round(100.0 * sum(p2_bin) / len(p2_bin), 2),
@@ -396,7 +422,7 @@ def run_matched_regime(
     print(
         f"  [{name}] steps={total_steps} sup_tok={total_supervised_tokens} | "
         f"Exact={out['exact_pct']:.1f}% | P1={out['unseen_p1_pct']:.1f}% | P2={out['unseen_p2_pct']:.1f}% "
-        f"| CovState={cov_state_gib:.3f} GiB | {out['elapsed_sec']}s",
+        f"| dOld={d_old:+.5f} | VRAM={peak_vram_gb:.2f}GB | CovState={cov_state_gib:.3f} GiB | {out['elapsed_sec']}s",
         flush=True,
     )
     del model, wrappers
@@ -422,6 +448,8 @@ def main() -> None:
         base_sd = {k: v.detach().cpu().clone() for k, v in ref.state_dict().items()}
         days = build_locked_300_facts(n_cycles=2, facts_per_cycle=4)
         anchor_xs = torch.randint(4, 500, (4, 32), dtype=torch.long)
+        eval_prose_xs = torch.randint(4, 500, (4, 32), dtype=torch.long)
+        base_prose_loss = eval_prose_loss(ref, eval_prose_xs, device)
         layer_ids = [0, 1]
         fixed_steps = 4
         regimes = [
@@ -442,6 +470,13 @@ def main() -> None:
         days = build_locked_300_facts(n_cycles=30, facts_per_cycle=10)
         mm = np.memmap(args.eval_bin, dtype=np.uint16, mode="r")
         anchor_xs = torch.from_numpy(np.stack([mm[i * 512 : (i + 1) * 512] for i in range(64)]).astype(np.int64)).to(device)
+        eval_prose_xs = torch.from_numpy(np.stack([mm[i * 512 : (i + 1) * 512] for i in range(64, 96)]).astype(np.int64)).to(device)
+        ref_m = MeiiieV2(cfg).to(device=device, dtype=torch.bfloat16)
+        ref_m.load_state_dict(base_sd, strict=True)
+        base_prose_loss = eval_prose_loss(ref_m, eval_prose_xs, device)
+        print(f"BASE_UNSEEN_VN_PROSE_LOSS: {base_prose_loss:.5f}", flush=True)
+        del ref_m
+        torch.cuda.empty_cache()
         layer_ids = list(range(cfg.n_layers - 12, cfg.n_layers))
         fixed_steps = 60
         regimes = [
@@ -452,12 +487,16 @@ def main() -> None:
             ("C4_SpectralRidge_CrossFormat3x", "spectral_ridge", "crossformat3_views"),
         ]
 
-    res = {"regimes": {}, "paired_stats": {}}
+    out_p = pathlib.Path(args.out_json)
+    res: dict = {"base_prose_loss": round(base_prose_loss, 5), "regimes": {}, "paired_stats": {}}
     for rname, mode, vkey in regimes:
         res["regimes"][rname] = run_matched_regime(
-            rname, mode, vkey, base_sd, cfg, tok, days, anchor_xs,
+            rname, mode, vkey, base_sd, cfg, tok, days, anchor_xs, eval_prose_xs, base_prose_loss,
             layer_ids=layer_ids, fixed_steps_per_cycle=fixed_steps, device=device,
         )
+        if not args.dry_run_cpu:
+            out_p.parent.mkdir(parents=True, exist_ok=True)
+            out_p.write_text(json.dumps(res, indent=2, ensure_ascii=False), encoding="utf-8")
 
     c2 = res["regimes"][regimes[2][0]]
     c3 = res["regimes"][regimes[3][0]]

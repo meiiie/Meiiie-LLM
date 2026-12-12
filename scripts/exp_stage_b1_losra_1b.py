@@ -681,6 +681,7 @@ def main() -> None:
     parser.add_argument("--ckpt", default="/content/meiiie_lab/meiiie_1b_v4_base_4k_bf16.pt")
     parser.add_argument("--eval-bin", default="/content/meiiie_lab/shards_1b_v4_stage2_diamond/eval_1b_v4_stage2.bin")
     parser.add_argument("--out-dir", default="/content/meiiie_lab/stage_b1_losra_zero")
+    parser.add_argument("--sync-rclone", action="store_true", help="Opt-in rclone sync (OFF by default to avoid Colab anti-abuse)")
     args = parser.parse_args()
 
     t0 = time.time()
@@ -744,7 +745,7 @@ def main() -> None:
         p1_steps, p1_bs, rl_steps, rl_g, rank, max_new, run_long8 = 160, 8, 120, 8, 32, 140, True
         probes = UNSEEN_SOUL_GAUNTLET_30
         out_dir = pathlib.Path(args.out_dir)
-        sync_enabled = True
+        sync_enabled = bool(args.sync_rclone)
 
     slop_seqs = [
         tok.encode(

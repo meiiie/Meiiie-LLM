@@ -1,26 +1,32 @@
 """Research #55 (Paper 1 Priority #2 Reviewer Falsification Suite):
-1. Matched-Parameter Stack Falsification:
-     `ParallelElasto-2` (`cascade=False`, 2 independent EMA slots, EXACT same parameter count & O(2d) state)
-     vs `StackElastoCanon-2` (`cascade=True`, push-down c_{t-1}^(0) -> Slot 1)
-   Evaluated on BOTH:
-     (a) Nested Depth-2 Interleaved Gap-MQAR (`KEY_A ... KEY_B ... VAL_B ... VAL_A`, OOD up to g=20)
-     (b) Order-Swap LIFO vs FIFO Diagnostic: EXACT same key/value tokens & exact same payload positions,
-         flipping ONLY an operation-order mode token (`MODE_LIFO` vs `MODE_FIFO`) so static slot-capacity
-         shortcuts fail while true state-order switching succeeds!
-2. Controlled 2x2 Initialization Magnitude-Ratio Factorial:
+Exact-architecture, parameter-matched falsification of BOTH core mechanistic claims in Paper 1:
+
+1. Stack vs. Capacity Falsification (EXACT 8-layer RealGDN + DiffAttn(0,7) architecture of Table 1):
+     `ParallelElasto2_L0_DiffAttn07` (`cascade=False`, 2 independent EMA slots, EXACT same params & O(2d) state)
+     vs `StackElasto2_L0_DiffAttn07` (`cascade=True`, push-down c_{t-1}^(0) -> Slot 1)
+   Tested across 3 seeds (42, 137, 2026) on BOTH:
+     (A1) Exact Nested Depth-2 Interleaved Gap-MQAR (`KEY_A ... KEY_B ... VAL_B ... VAL_A`, 4 blocks = 8 pairs,
+          NO LINK_TOK, train g in [1,6], zero-shot OOD g in {6, 12, 16, 20}) — directly testing `89.03% -> 96.06%`.
+     (A2) Order-Swap LIFO vs FIFO Twins: IDENTICAL keys, IDENTICAL payload positions, IDENTICAL fillers,
+          toggling ONLY token 0 (`MODE_LIFO` vs `MODE_FIFO`), reporting both token accuracy and strict
+          paired Twin-Consistency (BOTH LIFO and FIFO twins simultaneously correct!).
+
+2. Controlled 2x2 Initialization Scaling Factorial (Sandwich-Norm 8L Hybrid):
      `emb_scale in {False, True}` x `post_norm_scale in {False, True}` holding EVERY other layer identical,
-     measuring BOTH step-0 magnitude ratio `||x_0|| / ||z_0||` AND directional cosine alignment `cos(x_0, z_0)`
-     (directly testing the reviewer's alignment counterexample!).
+     measuring BOTH step-0 magnitude ratio `||x_0|| / ||z_0||` AND directional cosine `cos(x_0, z_0)`
+     (directly testing the reviewer's directional-alignment counterexample!) plus downstream accuracy.
 """
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import math
 import pathlib
 import sys
 import time
 
+import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -30,6 +36,15 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from meiiie.elasto_canon import StackElastoCanon  # noqa: E402
+from meiiie.model_v5 import _gdn_pytorch_reference  # noqa: E402
+
+try:
+    from fla.ops.gated_delta_rule import chunk_gated_delta_rule as _fla_chunk_gdn
+
+    _HAS_FLA = True
+except Exception:
+    _fla_chunk_gdn = None
+    _HAS_FLA = False
 
 N_KEYS = 16
 N_VALS = 16
@@ -41,6 +56,59 @@ PAD_TOK = QUERY_TOK + 1                   # 67
 VOCAB_SIZE = PAD_TOK + 1                  # 68
 
 
+def _autocast(device: str):
+    if device.startswith("cuda"):
+        return torch.amp.autocast("cuda", dtype=torch.bfloat16)
+    return contextlib.nullcontext()
+
+
+def sample_nested_depth2_batch(
+    batch_size: int,
+    g_min: int,
+    g_max: int,
+    *,
+    n_blocks: int = 4,
+    fixed_g: int | None = None,
+    device: str = "cpu",
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Exact Paper 1 Nested Depth-2 Interleaved Gap-MQAR (NO LINK_TOK, 4 blocks = 8 pairs)."""
+    seqs, tgts, outers = [], [], []
+    for _ in range(batch_size):
+        keys = torch.randperm(N_KEYS)[: 2 * n_blocks].tolist()
+        vals = (torch.randperm(N_VALS)[: 2 * n_blocks] + N_KEYS).tolist()
+        toks: list[int] = []
+        pairs: list[tuple[int, int, int]] = []
+        for b in range(n_blocks):
+            ka, kb = keys[2 * b], keys[2 * b + 1]
+            va, vb = vals[2 * b], vals[2 * b + 1]
+            gs = [fixed_g] * 4 if fixed_g is not None else [int(torch.randint(g_min, g_max + 1, (1,)).item()) for _ in range(4)]
+            f1, f2, f3, fs = [(torch.randint(0, N_FILL, (g,)) + N_KEYS + N_VALS).tolist() for g in gs]
+            toks.extend([ka, *f1, kb, *f2, vb, *f3, va, *fs])
+            pairs.append((ka, va, 1))
+            pairs.append((kb, vb, 0))
+        perm = torch.randperm(len(pairs)).tolist()
+        t_row = [-100] * len(toks)
+        o_row = [-1] * len(toks)
+        for idx in perm:
+            k, v, is_out = pairs[idx]
+            toks.extend([QUERY_TOK, k])
+            t_row.extend([-100, v])
+            o_row.extend([-1, is_out])
+        seqs.append(toks)
+        tgts.append(t_row)
+        outers.append(o_row)
+
+    ml = max(len(s) for s in seqs)
+    bx = torch.full((batch_size, ml), PAD_TOK, dtype=torch.long, device=device)
+    by = torch.full((batch_size, ml), -100, dtype=torch.long, device=device)
+    bo = torch.full((batch_size, ml), -1, dtype=torch.int8, device=device)
+    for i, (s, t, o) in enumerate(zip(seqs, tgts, outers, strict=True)):
+        bx[i, : len(s)] = torch.tensor(s, dtype=torch.long, device=device)
+        by[i, : len(t)] = torch.tensor(t, dtype=torch.long, device=device)
+        bo[i, : len(o)] = torch.tensor(o, dtype=torch.int8, device=device)
+    return bx, by, bo
+
+
 def sample_order_swap_batch(
     batch_size: int,
     g_min: int,
@@ -50,13 +118,7 @@ def sample_order_swap_batch(
     fixed_g: int | None = None,
     device: str = "cpu",
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    """Generate paired Order-Swap twins: IDENTICAL keys, IDENTICAL payload positions, IDENTICAL fillers!
-
-    Each pair (2i, 2i+1) shares the EXACT same sequence tokens except token 0 (`MODE_LIFO` vs `MODE_FIFO`):
-      - Under `MODE_LIFO`: `KEY_A ... KEY_B ... VAL_1 ... VAL_2` binds `(KEY_B -> VAL_1, KEY_A -> VAL_2)`.
-      - Under `MODE_FIFO`: `KEY_A ... KEY_B ... VAL_1 ... VAL_2` binds `(KEY_A -> VAL_1, KEY_B -> VAL_2)`.
-    Any static position/capacity shortcut ignoring operation order is capped at 50% on swapped twins!
-    """
+    """Paired Order-Swap Twins: IDENTICAL keys, payload positions, and fillers; ONLY token 0 flips LIFO vs FIFO."""
     seqs, tgts, modes = [], [], []
     n_pairs = max(1, batch_size // 2)
     for _ in range(n_pairs):
@@ -69,9 +131,7 @@ def sample_order_swap_batch(
             ka, kb = keys[2 * b], keys[2 * b + 1]
             v1, v2 = vals[2 * b], vals[2 * b + 1]
             gs = [fixed_g] * 4 if fixed_g is not None else [int(torch.randint(g_min, g_max + 1, (1,)).item()) for _ in range(4)]
-            f1, f2, f3, fs = [
-                (torch.randint(0, N_FILL, (g,)) + N_KEYS + N_VALS).tolist() for g in gs
-            ]
+            f1, f2, f3, fs = [(torch.randint(0, N_FILL, (g,)) + N_KEYS + N_VALS).tolist() for g in gs]
             body.extend([ka, *f1, kb, *f2, v1, *f3, v2, *fs])
             lifo_pairs.append((kb, v1))
             lifo_pairs.append((ka, v2))
@@ -99,166 +159,449 @@ def sample_order_swap_batch(
     return bx, by, torch.tensor(modes, dtype=torch.int8, device=device)
 
 
-class TinyCausalBlock(nn.Module):
-    def __init__(self, d: int, n_heads: int, *, post_norm_scale: float = 1.0):
+class RMSNorm(nn.Module):
+    def __init__(self, d: int, eps: float = 1e-6):
+        super().__init__()
+        self.w = nn.Parameter(torch.ones(d))
+        self.eps = eps
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return F.rms_norm(x, (x.size(-1),), self.w, self.eps)
+
+
+def build_rope(max_len: int, head_dim: int, theta: float = 10000.0, device: str = "cpu"):
+    inv = 1.0 / (theta ** (torch.arange(0, head_dim, 2, device=device).float() / head_dim))
+    t = torch.arange(max_len, device=device).float()
+    freqs = torch.outer(t, inv)
+    return torch.cos(freqs), torch.sin(freqs)
+
+
+def apply_rope(x: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor) -> torch.Tensor:
+    c = cos[None, None, : x.size(2), :].to(x.dtype)
+    s = sin[None, None, : x.size(2), :].to(x.dtype)
+    x1, x2 = x[..., ::2], x[..., 1::2]
+    return torch.stack([x1 * c - x2 * s, x1 * s + x2 * c], dim=-1).flatten(-2)
+
+
+class DiffGQAMixer(nn.Module):
+    def __init__(self, d: int, n_heads: int = 4, n_kv: int = 2):
+        super().__init__()
+        self.nh = n_heads
+        self.nkv = n_kv
+        self.hd = d // n_heads
+        self.q_proj = nn.Linear(d, d * 2, bias=False)
+        self.k_proj = nn.Linear(d, n_kv * self.hd * 2, bias=False)
+        self.v_proj = nn.Linear(d, n_kv * self.hd, bias=False)
+        self.g_proj = nn.Linear(d, d, bias=False)
+        self.o_proj = nn.Linear(d, d, bias=False)
+        self.lam = nn.Parameter(torch.full((n_heads,), 0.4))
+        self.subnorm = RMSNorm(self.hd)
+
+    def forward(self, x: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor) -> torch.Tensor:
+        B, T, D = x.shape
+        rep = self.nh // self.nkv
+        q1, q2 = self.q_proj(x).chunk(2, dim=-1)
+        k1, k2 = self.k_proj(x).chunk(2, dim=-1)
+        q1 = apply_rope(q1.view(B, T, self.nh, self.hd).transpose(1, 2), cos, sin)
+        q2 = apply_rope(q2.view(B, T, self.nh, self.hd).transpose(1, 2), cos, sin)
+        k1 = apply_rope(k1.view(B, T, self.nkv, self.hd).transpose(1, 2), cos, sin).repeat_interleave(rep, 1)
+        k2 = apply_rope(k2.view(B, T, self.nkv, self.hd).transpose(1, 2), cos, sin).repeat_interleave(rep, 1)
+        v = self.v_proj(x).view(B, T, self.nkv, self.hd).transpose(1, 2).repeat_interleave(rep, 1)
+        a1 = F.scaled_dot_product_attention(q1, k1, v, is_causal=True)
+        a2 = F.scaled_dot_product_attention(q2, k2, v, is_causal=True)
+        lam = torch.sigmoid(self.lam)[None, :, None, None].to(a1.dtype)
+        diff = self.subnorm((a1 - lam * a2).transpose(1, 2)).contiguous().view(B, T, D)
+        return self.o_proj(diff * torch.sigmoid(self.g_proj(x)))
+
+
+class RealGDNMixer(nn.Module):
+    """Exact RealGDN (ShortConv4 + L2-norm Q/K + Gated Delta Rule) with FLA fast path & PyTorch CPU fallback."""
+
+    def __init__(self, d: int, n_heads: int = 4):
         super().__init__()
         self.nh = n_heads
         self.hd = d // n_heads
-        self.norm1 = nn.RMSNorm(d)
-        self.qkv = nn.Linear(d, 3 * d, bias=False)
-        self.o = nn.Linear(d, d, bias=False)
-        self.post1 = nn.RMSNorm(d)
-        self.norm2 = nn.RMSNorm(d)
-        self.w12 = nn.Linear(d, 4 * d, bias=False)
-        self.w3 = nn.Linear(2 * d, d, bias=False)
-        self.post2 = nn.RMSNorm(d)
-        with torch.no_grad():
-            self.post1.weight.fill_(post_norm_scale)
-            self.post2.weight.fill_(post_norm_scale)
+        self.q_proj = nn.Linear(d, d, bias=False)
+        self.k_proj = nn.Linear(d, d, bias=False)
+        self.v_proj = nn.Linear(d, d, bias=False)
+        self.g_proj = nn.Linear(d, n_heads, bias=True)
+        self.b_proj = nn.Linear(d, n_heads, bias=True)
+        self.out_gate = nn.Linear(d, d, bias=False)
+        self.o_proj = nn.Linear(d, d, bias=False)
+        self.subnorm = RMSNorm(self.hd)
+        nn.init.constant_(self.g_proj.bias, -3.0)
+        nn.init.constant_(self.b_proj.bias, -1.0)
+        self.qc = nn.Conv1d(d, d, 4, groups=d, padding=3, bias=False)
+        self.kc = nn.Conv1d(d, d, 4, groups=d, padding=3, bias=False)
+        self.vc = nn.Conv1d(d, d, 4, groups=d, padding=3, bias=False)
+
+    def _sc(self, x: torch.Tensor, conv: nn.Conv1d) -> torch.Tensor:
+        return F.silu(conv(x.transpose(1, 2))[..., : x.size(1)].transpose(1, 2))
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        b, t, d = x.shape
-        qkv = self.qkv(self.norm1(x)).view(b, t, 3, self.nh, self.hd)
-        q, k, v = qkv.unbind(dim=2)
-        a = F.scaled_dot_product_attention(q.transpose(1, 2), k.transpose(1, 2), v.transpose(1, 2), is_causal=True)
-        h = x + self.post1(self.o(a.transpose(1, 2).reshape(b, t, d)))
-        u, g = self.w12(self.norm2(h)).chunk(2, dim=-1)
-        return h + self.post2(self.w3(F.silu(u) * g))
+        B, T, D = x.shape
+        q = self._sc(self.q_proj(x), self.qc)
+        k = self._sc(self.k_proj(x), self.kc)
+        v = self._sc(self.v_proj(x), self.vc).view(B, T, self.nh, self.hd)
+        q = F.normalize(q.view(B, T, self.nh, self.hd), p=2, dim=-1).to(v.dtype)
+        k = F.normalize(k.view(B, T, self.nh, self.hd), p=2, dim=-1).to(v.dtype)
+        g = -F.softplus(self.g_proj(x).float())
+        beta = torch.sigmoid(self.b_proj(x).float())
+        if _HAS_FLA and x.is_cuda:
+            out, _ = _fla_chunk_gdn(q, k, v, g=g, beta=beta)
+        else:
+            out = _gdn_pytorch_reference(q, k, v, g, beta)
+        out = self.subnorm(out.to(x.dtype)).contiguous().view(B, T, D)
+        return self.o_proj(out * torch.sigmoid(self.out_gate(x)))
 
 
-class FalsificationModel(nn.Module):
+class HybridBlock(nn.Module):
+    def __init__(
+        self,
+        d: int,
+        mixer_kind: str,
+        *,
+        latch_cascade: bool | None = None,
+        use_triton: bool = False,
+        sandwich_post_scale: float | None = None,
+    ):
+        super().__init__()
+        self.norm1 = RMSNorm(d)
+        self.norm2 = RMSNorm(d)
+        self.latch = (
+            StackElastoCanon(d, n_slots=2, rank=min(32, d // 4), include_local=False, use_triton=use_triton, cascade=latch_cascade)
+            if latch_cascade is not None
+            else None
+        )
+        self.mixer_kind = mixer_kind
+        self.mixer = DiffGQAMixer(d, n_heads=4, n_kv=2) if mixer_kind == "diff_attn" else RealGDNMixer(d, n_heads=4)
+        hidden = round((d * 688) / 256)
+        self.w12 = nn.Linear(d, hidden * 2, bias=False)
+        self.w3 = nn.Linear(hidden, d, bias=False)
+        if sandwich_post_scale is not None:
+            self.post1: RMSNorm | None = RMSNorm(d)
+            self.post2: RMSNorm | None = RMSNorm(d)
+            with torch.no_grad():
+                self.post1.w.fill_(sandwich_post_scale)
+                self.post2.w.fill_(sandwich_post_scale)
+        else:
+            self.post1 = None
+            self.post2 = None
+
+    def mixer_branch(self, x: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor) -> torch.Tensor:
+        h = self.norm1(x)
+        if self.latch is not None:
+            h = self.latch(h)
+        out = self.mixer(h, cos, sin) if self.mixer_kind == "diff_attn" else self.mixer(h)
+        if self.post1 is not None:
+            out = self.post1(out)
+        return out
+
+    def forward(self, x: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor) -> torch.Tensor:
+        x = x + self.mixer_branch(x, cos, sin)
+        a, b = self.w12(self.norm2(x)).chunk(2, dim=-1)
+        m = self.w3(F.silu(a) * b)
+        if self.post2 is not None:
+            m = self.post2(m)
+        return x + m
+
+
+class Paper1FalsificationHybrid(nn.Module):
+    """Exact 8-layer RealGDN + DiffAttn(0,7) architecture matching M5_StackElasto2_L0_DiffAttn07."""
+
     def __init__(
         self,
         *,
-        d: int = 128,
-        n_layers: int = 4,
-        n_heads: int = 4,
+        d: int = 256,
+        n_layers: int = 8,
         cascade: bool = True,
-        emb_scale: bool = True,
-        post_norm_scale: bool = True,
+        sandwich_norm: bool = False,
+        emb_scale: bool = False,
+        post_norm_scale: bool = False,
         use_triton: bool = False,
+        device: str = "cpu",
     ):
         super().__init__()
         self.d = d
         self.emb_scale = emb_scale
         self.emb = nn.Embedding(VOCAB_SIZE, d)
-        nn.init.normal_(self.emb.weight, std=0.02)
-        self.latch = StackElastoCanon(d, n_slots=2, rank=min(32, d // 4), include_local=False, use_triton=use_triton, cascade=cascade)
-        p_scale = (1.0 / math.sqrt(2.0 * n_layers)) if post_norm_scale else 1.0
-        self.blocks = nn.ModuleList([TinyCausalBlock(d, n_heads, post_norm_scale=p_scale) for _ in range(n_layers)])
-        self.final_norm = nn.RMSNorm(d)
+        nn.init.normal_(self.emb.weight, std=0.02 if sandwich_norm else 1.0)
+        p_scale = ((1.0 / math.sqrt(2.0 * n_layers)) if post_norm_scale else 1.0) if sandwich_norm else None
+        attn_layers = {0, n_layers - 1}
+        self.blocks = nn.ModuleList([
+            HybridBlock(
+                d,
+                "diff_attn" if i in attn_layers else "gdn",
+                latch_cascade=(cascade if i == 0 else None),
+                use_triton=use_triton,
+                sandwich_post_scale=p_scale,
+            )
+            for i in range(n_layers)
+        ])
+        self.norm_f = RMSNorm(d)
         self.head = nn.Linear(d, VOCAB_SIZE, bias=False)
+        self.head.weight = self.emb.weight
+        cos, sin = build_rope(640, d // 4, device=device)
+        self.register_buffer("cos", cos, persistent=False)
+        self.register_buffer("sin", sin, persistent=False)
 
     @torch.no_grad()
     def measure_init_branch_geometry(self, x_ids: torch.Tensor) -> dict[str, float]:
-        """Measure BOTH Layer-0 magnitude ratio ||x0||/||z0|| AND directional cosine cos(x0, z0) at init!"""
         x0 = self.emb(x_ids) * (math.sqrt(self.d) if self.emb_scale else 1.0)
-        b0 = self.blocks[0]
-        b, t, d = x0.shape
-        qkv = b0.qkv(b0.norm1(x0)).view(b, t, 3, b0.nh, b0.hd)
-        q, k, v = qkv.unbind(dim=2)
-        a = F.scaled_dot_product_attention(q.transpose(1, 2), k.transpose(1, 2), v.transpose(1, 2), is_causal=True)
-        z0 = b0.post1(b0.o(a.transpose(1, 2).reshape(b, t, d)))
+        z0 = self.blocks[0].mixer_branch(x0, self.cos, self.sin)
         mag_ratio = float((x0.norm(dim=-1) / z0.norm(dim=-1).clamp_min(1e-8)).mean().item())
-        dir_cos = float(F.cosine_similarity(x0.reshape(-1, d), z0.reshape(-1, d), dim=-1).mean().item())
+        dir_cos = float(F.cosine_similarity(x0.reshape(-1, self.d), z0.reshape(-1, self.d), dim=-1).mean().item())
         return {"init_mag_ratio_x0_over_z0": round(mag_ratio, 4), "init_directional_cos_x0_z0": round(dir_cos, 5)}
 
     def forward(self, x_ids: torch.Tensor) -> torch.Tensor:
         x = self.emb(x_ids) * (math.sqrt(self.d) if self.emb_scale else 1.0)
-        x = self.latch(x)
         for blk in self.blocks:
-            x = blk(x)
-        return self.head(self.final_norm(x))
+            x = blk(x, self.cos, self.sin)
+        return self.head(self.norm_f(x))
 
 
-def run_arm(
+@torch.no_grad()
+def eval_nested_ood(model: nn.Module, gaps: tuple[int, ...], n_seqs: int, device: str) -> dict:
+    model.eval()
+    out = {}
+    for g in gaps:
+        tot_c = tot_n = in_c = in_n = out_c = out_n = 0
+        for s in range(0, n_seqs, 64):
+            bs = min(64, n_seqs - s)
+            bx, by, bo = sample_nested_depth2_batch(bs, g, g, fixed_g=g, device=device)
+            with _autocast(device):
+                pred = model(bx).argmax(dim=-1)
+            mask = by != -100
+            corr = (pred == by) & mask
+            in_m, out_m = mask & (bo == 0), mask & (bo == 1)
+            tot_c += int(corr.sum().item())
+            tot_n += int(mask.sum().item())
+            in_c += int((corr & in_m).sum().item())
+            in_n += int(in_m.sum().item())
+            out_c += int((corr & out_m).sum().item())
+            out_n += int(out_m.sum().item())
+        out[f"g{g}"] = {
+            "total": round(100.0 * tot_c / max(1, tot_n), 2),
+            "inner": round(100.0 * in_c / max(1, in_n), 2),
+            "outer": round(100.0 * out_c / max(1, out_n), 2),
+        }
+    return out
+
+
+@torch.no_grad()
+def eval_order_swap(model: nn.Module, gaps: tuple[int, ...], n_seqs: int, device: str) -> dict:
+    model.eval()
+    out = {}
+    for g in gaps:
+        tot_c = tot_n = twin_ok = twin_n = 0
+        for s in range(0, n_seqs, 64):
+            bs = max(2, (min(64, n_seqs - s) // 2) * 2)
+            bx, by, _ = sample_order_swap_batch(bs, g, g, fixed_g=g, device=device)
+            with _autocast(device):
+                pred = model(bx).argmax(dim=-1)
+            mask = by != -100
+            corr = (pred == by) & mask
+            tot_c += int(corr.sum().item())
+            tot_n += int(mask.sum().item())
+            # Paired Twin-Consistency: for each (LIFO, FIFO) twin pair, BOTH rows must match at queried slots!
+            for p_i in range(0, bx.size(0), 2):
+                m0, m1 = mask[p_i], mask[p_i + 1]
+                c0 = (pred[p_i][m0] == by[p_i][m0])
+                c1 = (pred[p_i + 1][m1] == by[p_i + 1][m1])
+                k = min(int(c0.numel()), int(c1.numel()))
+                twin_ok += int((c0[:k] & c1[:k]).sum().item())
+                twin_n += k
+        out[f"g{g}"] = {
+            "tok_acc": round(100.0 * tot_c / max(1, tot_n), 2),
+            "twin_both_acc": round(100.0 * twin_ok / max(1, twin_n), 2),
+        }
+    return out
+
+
+def run_task_arm(
     name: str,
     *,
+    task: str,
     cascade: bool,
+    sandwich_norm: bool,
     emb_scale: bool,
     post_norm_scale: bool,
     steps: int,
     d: int,
     n_layers: int,
     batch_size: int,
+    n_eval_seqs: int,
     device: str,
-    seed: int = 42,
+    seed: int,
 ) -> dict:
     t0 = time.perf_counter()
     torch.manual_seed(seed)
-    m = FalsificationModel(
-        d=d, n_layers=n_layers, n_heads=4, cascade=cascade,
-        emb_scale=emb_scale, post_norm_scale=post_norm_scale, use_triton=device.startswith("cuda"),
+    m = Paper1FalsificationHybrid(
+        d=d, n_layers=n_layers, cascade=cascade, sandwich_norm=sandwich_norm,
+        emb_scale=emb_scale, post_norm_scale=post_norm_scale,
+        use_triton=device.startswith("cuda"), device=device,
     ).to(device)
     n_params = sum(p.numel() for p in m.parameters())
     probe_x, _, _ = sample_order_swap_batch(8, 2, 4, device=device)
     init_geom = m.measure_init_branch_geometry(probe_x)
 
-    opt = torch.optim.AdamW(m.parameters(), lr=3e-3, weight_decay=0.01)
+    opt = torch.optim.AdamW(m.parameters(), lr=1.5e-3, weight_decay=0.01)
+    sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=max(1, steps), eta_min=1.5e-4)
     m.train()
     for _ in range(steps):
-        bx, by, _ = sample_order_swap_batch(batch_size, 1, 6, device=device)
+        if task == "nested_depth2":
+            bx, by, _ = sample_nested_depth2_batch(batch_size, 1, 6, device=device)
+        else:
+            bx, by, _ = sample_order_swap_batch(batch_size, 1, 6, device=device)
         opt.zero_grad(set_to_none=True)
-        logits = m(bx)
-        loss = F.cross_entropy(logits.reshape(-1, VOCAB_SIZE), by.reshape(-1), ignore_index=-100)
+        with _autocast(device):
+            logits = m(bx)
+            loss = F.cross_entropy(logits.reshape(-1, VOCAB_SIZE), by.reshape(-1), ignore_index=-100)
         loss.backward()
         torch.nn.utils.clip_grad_norm_(m.parameters(), 1.0)
         opt.step()
+        sched.step()
 
-    m.eval()
-    eval_scores = {}
-    with torch.no_grad():
-        for g in (4, 12, 20):
-            bx, by, _ = sample_order_swap_batch(max(16, batch_size), g, g, fixed_g=g, device=device)
-            preds = m(bx).argmax(dim=-1)
-            mask = by != -100
-            acc = float((preds[mask] == by[mask]).float().mean().item() * 100.0)
-            # Twin-consistency: BOTH LIFO and FIFO twin queries right!
-            eval_scores[f"order_swap_g{g}_pct"] = round(acc, 2)
+    if task == "nested_depth2":
+        ev = eval_nested_ood(m, (6, 12, 16, 20), n_eval_seqs, device)
+    else:
+        ev = eval_order_swap(m, (4, 12, 20), n_eval_seqs, device)
 
     out = {
         "name": name,
+        "task": task,
+        "seed": seed,
         "params": n_params,
         "cascade": cascade,
+        "sandwich_norm": sandwich_norm,
         "emb_scale": emb_scale,
         "post_norm_scale": post_norm_scale,
         **init_geom,
-        **eval_scores,
+        "eval": ev,
         "elapsed_sec": round(time.perf_counter() - t0, 1),
     }
-    print(f"  [{name}] params={n_params} | mag_ratio={init_geom['init_mag_ratio_x0_over_z0']:.3f} cos={init_geom['init_directional_cos_x0_z0']:+.4f} | {eval_scores}", flush=True)
+    print(
+        f"  [{name}|s{seed}] params={n_params} mag={init_geom['init_mag_ratio_x0_over_z0']:.3f} "
+        f"cos={init_geom['init_directional_cos_x0_z0']:+.4f} | {ev} ({out['elapsed_sec']}s)",
+        flush=True,
+    )
     return out
 
 
+def _agg_nested(runs: list[dict]) -> dict:
+    agg = {}
+    for g in ("g6", "g12", "g16", "g20"):
+        agg[g] = {
+            "outer_mean": round(float(np.mean([r["eval"][g]["outer"] for r in runs])), 2),
+            "outer_std": round(float(np.std([r["eval"][g]["outer"] for r in runs])), 2),
+            "inner_mean": round(float(np.mean([r["eval"][g]["inner"] for r in runs])), 2),
+            "total_mean": round(float(np.mean([r["eval"][g]["total"] for r in runs])), 2),
+        }
+    return agg
+
+
+def _agg_swap(runs: list[dict]) -> dict:
+    agg = {}
+    for g in ("g4", "g12", "g20"):
+        agg[g] = {
+            "tok_acc_mean": round(float(np.mean([r["eval"][g]["tok_acc"] for r in runs])), 2),
+            "tok_acc_std": round(float(np.std([r["eval"][g]["tok_acc"] for r in runs])), 2),
+            "twin_both_mean": round(float(np.mean([r["eval"][g]["twin_both_acc"] for r in runs])), 2),
+            "twin_both_std": round(float(np.std([r["eval"][g]["twin_both_acc"] for r in runs])), 2),
+        }
+    return agg
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Research #55 Paper 1 Falsification Suite (Parallel-2 vs Stack-2 + 2x2 Init Factorial)")
+    parser = argparse.ArgumentParser(description="Research #55 Paper 1 Exact-Architecture Falsification Suite")
     parser.add_argument("--dry-run-cpu", action="store_true")
     parser.add_argument("--out-json", default="/content/meiiie_lab/stage_a_r46b/research55_paper1_falsification.json")
     args = parser.parse_args()
 
     device = "cpu" if args.dry_run_cpu else "cuda"
-    d, nl, steps, bs = (64, 2, 6, 8) if args.dry_run_cpu else (256, 8, 2500, 64)
+    if device.startswith("cuda"):
+        torch.backends.cuda.matmul.allow_tf32 = True
+        torch.backends.cudnn.allow_tf32 = True
 
-    # 1. Exact param-matched ParallelElasto-2 vs StackElastoCanon-2 on Order-Swap LIFO/FIFO
-    r_par = run_arm("ParallelElasto2_NoCascade", cascade=False, emb_scale=True, post_norm_scale=True, steps=steps, d=d, n_layers=nl, batch_size=bs, device=device)
-    r_stk = run_arm("StackElastoCanon2_Cascade", cascade=True, emb_scale=True, post_norm_scale=True, steps=steps, d=d, n_layers=nl, batch_size=bs, device=device)
-    assert r_par["params"] == r_stk["params"], "Parameter mismatch between ParallelElasto-2 and StackElastoCanon-2!"
+    if args.dry_run_cpu:
+        d, nl, steps_n, steps_s, steps_f, bs, n_ev, seeds = 64, 2, 4, 4, 4, 8, 8, (42,)
+    else:
+        d, nl, steps_n, steps_s, steps_f, bs, n_ev, seeds = 256, 8, 3500, 2500, 2000, 64, 256, (42, 137, 2026)
 
-    # 2. Controlled 2x2 Initialization Magnitude-Ratio Factorial (emb_scale x post_norm_scale)
-    factorial = []
+    out_p = pathlib.Path(args.out_json)
+    res: dict = {
+        "meta": {"has_fla": _HAS_FLA, "d": d, "n_layers": nl, "seeds": list(seeds), "device": device},
+        "A1_nested_depth2_parallel_vs_stack": {"parallel": [], "stack": []},
+        "A2_order_swap_lifo_fifo_parallel_vs_stack": {"parallel": [], "stack": []},
+        "B_init_2x2_sandwich_factorial": [],
+    }
+
+    def _save():
+        if not args.dry_run_cpu:
+            out_p.parent.mkdir(parents=True, exist_ok=True)
+            out_p.write_text(json.dumps(res, indent=2, ensure_ascii=False), encoding="utf-8")
+
+    # A1: Exact Nested Depth-2 Gap-MQAR (ParallelElasto-2 vs StackElastoCanon-2, matched params!)
+    for sd in seeds:
+        r_par = run_task_arm(
+            "A1_ParallelElasto2_L0_DiffAttn07", task="nested_depth2", cascade=False,
+            sandwich_norm=False, emb_scale=False, post_norm_scale=False,
+            steps=steps_n, d=d, n_layers=nl, batch_size=bs, n_eval_seqs=n_ev, device=device, seed=sd,
+        )
+        r_stk = run_task_arm(
+            "A1_StackElasto2_L0_DiffAttn07", task="nested_depth2", cascade=True,
+            sandwich_norm=False, emb_scale=False, post_norm_scale=False,
+            steps=steps_n, d=d, n_layers=nl, batch_size=bs, n_eval_seqs=n_ev, device=device, seed=sd,
+        )
+        assert r_par["params"] == r_stk["params"], "Parameter mismatch!"
+        res["A1_nested_depth2_parallel_vs_stack"]["parallel"].append(r_par)
+        res["A1_nested_depth2_parallel_vs_stack"]["stack"].append(r_stk)
+        _save()
+
+    res["A1_summary"] = {
+        "parallel": _agg_nested(res["A1_nested_depth2_parallel_vs_stack"]["parallel"]),
+        "stack": _agg_nested(res["A1_nested_depth2_parallel_vs_stack"]["stack"]),
+    }
+    _save()
+
+    # A2: Paired Order-Swap Twins (LIFO vs FIFO on identical payload positions!)
+    for sd in seeds:
+        r_par = run_task_arm(
+            "A2_OrderSwap_ParallelElasto2", task="order_swap", cascade=False,
+            sandwich_norm=False, emb_scale=False, post_norm_scale=False,
+            steps=steps_s, d=d, n_layers=nl, batch_size=bs, n_eval_seqs=n_ev, device=device, seed=sd,
+        )
+        r_stk = run_task_arm(
+            "A2_OrderSwap_StackElasto2", task="order_swap", cascade=True,
+            sandwich_norm=False, emb_scale=False, post_norm_scale=False,
+            steps=steps_s, d=d, n_layers=nl, batch_size=bs, n_eval_seqs=n_ev, device=device, seed=sd,
+        )
+        assert r_par["params"] == r_stk["params"], "Parameter mismatch!"
+        res["A2_order_swap_lifo_fifo_parallel_vs_stack"]["parallel"].append(r_par)
+        res["A2_order_swap_lifo_fifo_parallel_vs_stack"]["stack"].append(r_stk)
+        _save()
+
+    res["A2_summary"] = {
+        "parallel": _agg_swap(res["A2_order_swap_lifo_fifo_parallel_vs_stack"]["parallel"]),
+        "stack": _agg_swap(res["A2_order_swap_lifo_fifo_parallel_vs_stack"]["stack"]),
+    }
+    _save()
+
+    # B: Controlled 2x2 Sandwich-Norm Init Factorial (emb_scale x post_norm_scale)
     for es in (False, True):
         for ps in (False, True):
-            factorial.append(
-                run_arm(f"Init2x2_emb{int(es)}_post{int(ps)}", cascade=True, emb_scale=es, post_norm_scale=ps, steps=steps, d=d, n_layers=nl, batch_size=bs, device=device)
+            r_f = run_task_arm(
+                f"B_Sandwich2x2_emb{int(es)}_post{int(ps)}", task="nested_depth2", cascade=True,
+                sandwich_norm=True, emb_scale=es, post_norm_scale=ps,
+                steps=steps_f, d=d, n_layers=nl, batch_size=bs, n_eval_seqs=n_ev, device=device, seed=42,
             )
+            res["B_init_2x2_sandwich_factorial"].append(r_f)
+            _save()
 
-    res = {"parallel_vs_stack": [r_par, r_stk], "init_2x2_factorial": factorial}
     if args.dry_run_cpu:
-        print(f"PAPER1_FALSIFICATION_DRY_RUN_PASSED (matched_params={r_par['params']})", flush=True)
+        p0 = res["A1_nested_depth2_parallel_vs_stack"]["parallel"][0]["params"]
+        print(f"PAPER1_EXACT_FALSIFICATION_DRY_RUN_PASSED (matched_params={p0})", flush=True)
     else:
-        out_p = pathlib.Path(args.out_json)
-        out_p.parent.mkdir(parents=True, exist_ok=True)
-        out_p.write_text(json.dumps(res, indent=2, ensure_ascii=False), encoding="utf-8")
         print(f"DONE_RESEARCH55_PAPER1 -> {out_p}", flush=True)
 
 
