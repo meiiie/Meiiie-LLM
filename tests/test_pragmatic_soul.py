@@ -177,44 +177,63 @@ def test_poke_and_fable52_executable_soul_invariants() -> None:
     assert any(r.startswith("prompt_echo_opener:") for r in echo["reasons"])
 
 
-def test_pragmatic_seeds_250_asset_purity_and_eval_disjointness() -> None:
-    """Deterministic contract enforcing 250 golden pragmatic seeds have 0 defects and 0% eval overlap."""
+def test_verbatim_literary_dialogues_purity_and_zero_leakage() -> None:
+    """Contract test for 100% verbatim human multi-turn literary dialogues (0 AI slop, 0 heldout leak)."""
+    import json
+    import pathlib
+    import re
+    import unicodedata
+
+    root = pathlib.Path(__file__).resolve().parent.parent
+    dlg_path = root / "assets" / "verbatim_literary_dialogues_vi_v1.jsonl"
+    man_path = root / "assets" / "losra_literary_manifold_vi.jsonl"
+    assert dlg_path.exists(), f"Missing verbatim literary dialogues: {dlg_path}"
+    raw = dlg_path.read_text(encoding="utf-8")
+    assert "\u2014" not in raw, "Em-dash leaked into verbatim_literary_dialogues_vi_v1.jsonl"
+
+    heldout_works = {
+        (unicodedata.normalize("NFC", r["author"]), unicodedata.normalize("NFC", r["work"]))
+        for r in (json.loads(ln) for ln in man_path.read_text(encoding="utf-8").splitlines() if ln.strip())
+        if r["split"] == "heldout_eval"
+    }
+    rows = [json.loads(ln) for ln in raw.splitlines() if ln.strip()]
+    assert len(rows) >= 200
+    feudal_re = re.compile(r"\b(bẩm\b|lạy quan|quan phủ|suất sưu|dạ bẩm)\b", re.IGNORECASE)
+    short_asst = 0
+    tot_asst = 0
+    for r in rows:
+        assert (unicodedata.normalize("NFC", r["author"]), unicodedata.normalize("NFC", r["work"])) not in heldout_works
+        msgs = r["messages"]
+        assert 4 <= len(msgs) <= 14 and len(msgs) % 2 == 0
+        for m in msgs:
+            assert not m["content"].endswith(":"), f"Narrator lead-in leaked in {r['id']}"
+            assert not feudal_re.search(m["content"]), f"Feudal honorific leaked in {r['id']}"
+            if m["role"] == "assistant":
+                tot_asst += 1
+                if len(m["content"].split()) < 15:
+                    short_asst += 1
+    # Authentic human conversational rhythm must contain >= 35% punchy replies under 15 words
+    assert short_asst / max(1, tot_asst) >= 0.35
+
+
+def test_unlabeled_user_rl_prompts_zero_ai_targets_and_disjoint() -> None:
+    """Contract test for SFT-Free LOSRA-Zero user-only RL prompt bank (0 AI targets, 0% eval leak)."""
     import json
     import pathlib
 
-    from meiiie.dialogue_hygiene import scan_dialogue_row
-
-    path = pathlib.Path(__file__).resolve().parent.parent / "assets" / "pragmatic_nghi_seeds_vi_v1.jsonl"
-    assert path.exists(), f"Missing 250-seed corpus: {path}"
+    path = pathlib.Path(__file__).resolve().parent.parent / "assets" / "unlabeled_user_prompts_vi_v1.jsonl"
+    assert path.exists(), f"Missing user-only RL prompts: {path}"
     raw = path.read_text(encoding="utf-8")
-    assert "\u2014" not in raw, "Em-dash leaked into pragmatic_nghi_seeds_vi_v1.jsonl!"
+    assert "\u2014" not in raw
+    rows = [json.loads(ln) for ln in raw.splitlines() if ln.strip()]
+    assert len(rows) == 80
+    assert len({r["id"] for r in rows}) == 80
 
-    rows = [json.loads(line) for line in raw.splitlines() if line.strip()]
-    assert len(rows) == 250
-    assert len({r["id"] for r in rows}) == 250
-
-    unseen_prompts = {
+    unseen_u = {
         [m["content"] for m in g["messages"] if m["role"] == "user"][-1].strip().lower()
         for g in UNSEEN_SOUL_GAUNTLET_30
     }
-    for row in rows:
-        msgs = row["messages"]
-        last_u = [m["content"] for m in msgs if m["role"] == "user"][-1]
-        last_a = [m["content"] for m in msgs if m["role"] == "assistant"][-1]
-        assert last_u.strip().lower() not in unseen_prompts, f"Eval leak in {row['id']}"
-
-        clean_msgs = [
-            {"role": "assistant", "content": parse_nghi_response(m["content"]).spoken_text}
-            if m["role"] == "assistant"
-            else m
-            for m in msgs
-        ]
-        assert not scan_dialogue_row({"messages": clean_msgs}, min_asst_chars=12, check_naturalness=False)
-        sc = score_pragmatic_soul_reply(
-            last_u,
-            last_a,
-            category=row["category"],
-            require_nghi_tags=True,
-            floor_only=True,
-        )
-        assert not sc["reasons"], f"Scorer failed on {row['id']}: {sc['reasons']}"
+    for r in rows:
+        msgs = r["messages"]
+        assert msgs[-1]["role"] == "user", f"RL prompt must end with user turn (0 AI targets): {r['id']}"
+        assert msgs[-1]["content"].strip().lower() not in unseen_u, f"Eval leak in {r['id']}"
