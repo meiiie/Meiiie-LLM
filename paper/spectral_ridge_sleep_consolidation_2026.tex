@@ -4,8 +4,11 @@
 \usepackage{amsmath,amssymb,amsthm}
 \usepackage{booktabs}
 \usepackage{graphicx}
-\usepackage{hyperref}
-\usepackage[margin=0.88in]{geometry}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage[colorlinks=true,linkcolor=blue!55!black,citecolor=teal!65!black,urlcolor=blue!55!black]{hyperref}
+\usepackage[margin=0.84in]{geometry}
+\setlength{\emergencystretch}{2.5em}
 
 \newtheorem{theorem}{Theorem}
 \newtheorem{proposition}{Proposition}
@@ -25,7 +28,7 @@ Sequential continual learning and lifelong model editing in language models face
 Enabling deployed language models to assimilate streams of new factual knowledge across hundreds of sequential updates without storing raw replay buffers or expanding inference latency remains a central obstacle toward lifelong intelligence. Four lines of prior research frame our work:
 \begin{itemize}
     \item \textbf{Parameter-Regularized Continual Learning:} Elastic Weight Consolidation (\textbf{EWC})~\cite{kirkpatrick2017ewc} penalizes changes to diagonal-Fisher important weights, yet diagonal curvature approximations break down under long sequential fact streams in nonlinear Transformers.
-    \item \textbf{Sequential Model Editing \& Null-Space Projection:} Locate-and-edit methods (\textbf{ROME/MEMIT}~\cite{meng2022rome,meng2023memit}) inject key-value associations into FFN \texttt{down\_proj} weights. \textbf{AlphaEdit}~\cite{fang2025alphaedit} (ICLR 2025 Outstanding Paper) projects edit updates into the null space of the pretrained key covariance $K_0 K_0^\top$ to shield preserved knowledge, yet freezing the base null space without cumulatively protecting prior sequential edits allows subsequent batches to overwrite earlier facts under replay-free sequential updates.
+    \item \textbf{Sequential Model Editing \& Null-Space Projection:} Locate-and-edit methods (\textbf{ROME/MEMIT}~\cite{meng2022rome,meng2023memit}) inject key-value associations into FFN \texttt{down\_proj} weights. \textbf{AlphaEdit}~\cite{fang2025alphaedit} (ICLR 2025 Outstanding Paper) projects edit updates into the null space of the pretrained covariance $K_0 K_0^\top$ to shield preserved knowledge, yet freezing the base null space without cumulatively protecting prior sequential edits allows subsequent batches to overwrite earlier facts under replay-free sequential updates.
     \item \textbf{Continuous Orthogonal Projection:} Orthogonal Weight Modification (\textbf{OWM})~\cite{zeng2019owm} introduced the continuous ridge projector $P = (I + \alpha C)^{-1}$ for small feed-forward classifiers. Our contribution adapts this continuous spectral damping into a \textbf{zero-overhead LoRA-folded SwiGLU sleep consolidation operator} operating across 12 layers ($d_{\text{ffn}}=5{,}632$) of a real $1\text{B}$ LLM, revealing both the \textbf{99\%-Energy Multi-Layer Stability Cliff}, the \textbf{Hard-Rank Wall}, and the \textbf{Sub-Linear Marginal Subspace Compression Law}.
     \item \textbf{Memorization vs.\ Conceptual Generalization:} Recent audits of model editing warn that exact-prompt recall frequently masks brittle surface-key lookup. We make this test a first-class evaluation axis, evaluating all baselines on both \emph{strictly unseen narrative paraphrases} (\texttt{P1}) and \emph{unseen Q\&A format shifts} (\texttt{P2}) alongside \emph{real pretrained downstream knowledge} (\texttt{Real VN-20}).
 \end{itemize}
@@ -63,6 +66,9 @@ Define effective locked rank $r_{\text{eff}}(t) = \sum_{i=1}^{d_{\text{ffn}}} \f
 \end{equation}
 Unlike binary SVD projection (which appends discrete rank-$k$ noise tails every cycle until $r = d_{\text{ffn}}$), Spectral-Ridge locks dominant shared language directions once while preserving soft plasticity across the full spectrum, causing effective dimensions consumed per novel fact to shrink sub-linearly over time.
 \end{proposition}
+\begin{proof}
+Differentiating $f_i(t) = \frac{\lambda c_i t}{1 + \lambda c_i t}$ with respect to $t$ gives $f_i'(t) = \frac{\lambda c_i (1 + \lambda c_i t) - (\lambda c_i t)(\lambda c_i)}{(1 + \lambda c_i t)^2} = \frac{\lambda c_i}{(1 + \lambda c_i t)^2} = O(t^{-2})$ for every $c_i > 0$. Summing across shared eigenmodes confirms diminishing marginal subspace consumption while preserving strictly positive plasticity $1/(1+\lambda s_i(t)) > 0$ on every mode.
+\end{proof}
 
 \section{Experimental Protocol on Real 1B \texttt{Meiiie-1B v4 Base}}
 All experiments run on real $991\text{M}$-parameter pure-Vietnamese \texttt{Meiiie-1B v4 Base} ($20\text{L}, d_{\text{model}}=2048, d_{\text{ffn}}=5{,}632$, \texttt{VN-BPE-32k}) on A100 80 GB and RTX PRO 6000 Blackwell 96 GB GPUs with \textbf{0\% stored replay} and \textbf{0 extra inference parameters}. Each cycle introduces $10$ strictly unique synthetic 2027 Vietnamese entity-role facts. We evaluate four orthogonal axes:
@@ -83,12 +89,12 @@ Table~\ref{tab:gauntlet_part1} and Figure~\ref{fig:r46}A--C report the controlle
     \item \textbf{\texttt{B2\_HardNull\_Cumulative\_12L}} and \textbf{\texttt{B3\_SpectralRidge\_1View\_12L}} both achieve \textbf{100.00\% ($500/500$) exact recall} and $100.0\%$ Day-1 retention with $18/20$ ($90.0\%$) \texttt{Real VN-20}, while \texttt{B3} cuts prose drift $23.7\%$ lower than \texttt{B2} ($+0.01129$ vs.\ $+0.01479$; \textbf{8.7$\times$ lower than EWC}) and preserves \textbf{3.29$\times$ more free plasticity} ($36.91\%$ vs.\ $11.23\%$).
 \end{itemize}
 
-\begin{table}[h]
+\begin{table}[htbp]
 \centering
 \resizebox{\textwidth}{!}{%
 \begin{tabular}{lccccccc}
 \toprule
-12L Method ($r=16$, $0\%$ Replay, $0$ Extra Params) & Horizon & Exact\% & Day-1\% & Unseen \texttt{P1}\% & Unseen \texttt{P2}\% & \texttt{VN-20} & $\Delta L_{\text{old}}$ \\
+Method (12L $r=16$ unless noted; $0\%$ Replay, $0$ Extra Params) & Horizon & Exact\% & Day-1\% & Unseen \texttt{P1}\% & Unseen \texttt{P2}\% & \texttt{VN-20} & $\Delta L_{\text{old}}$ \\
 \midrule
 \texttt{M0\_Standard\_LoRA\_r32\_6L} (Ref.\ R44) & 500 & 3.40 & 0.0 & --- & --- & --- & +0.35197 \\
 \texttt{B0\_EWC\_DiagonalFisher\_12L} & 300 / 500 & 4.67 / 4.20 & 0.0 / 0.0 & 0.3 / 0.0 & 0.3 / 0.0 & 18 / 16 & +0.0844 / +0.0983 \\
@@ -126,14 +132,14 @@ Across \textbf{120 sequential sleep cycles ($1{,}200$ novel facts, $0\%$ replay,
     \item \textbf{Continuous Spectral-Ridge Shatters the Wall (\texttt{M5} \& \texttt{M6}):} \texttt{M5\_SpectralRidge\_L500} ($\lambda=500$) achieves \textbf{exact 1,200/1,200 = 100.00\% cumulative recall and 100.0\% Day-1 retention} with $\Delta L_{\text{old}} = \mathbf{+0.01983}$ ($3.42\times$ below HardNull, $17.75\times$ below LoRA at 500 facts). Confirming Proposition~1, marginal subspace cost drops monotonically from \textbf{3.93 dims/fact} ($10 \to 100$) to \textbf{0.61 dims/fact} ($1{,}100 \to 1{,}200$, $13.8\times$ more compact than HardNull's $8.4$ dims/fact), leaving \textbf{24.61\% continuous plasticity ($1{,}386$ effective dims) still free at Fact \#1,200}. Hyperparameter stability holds across a $4\times$ sweep: \texttt{M6\_SpectralRidge\_L2000} ($\lambda=2{,}000$) also hits \textbf{1,200/1,200 = 100.00\%} ($\Delta L_{\text{old}} = +0.02585$, $12.46\%$ free).
 \end{itemize}
 
-\begin{table}[h]
+\begin{table}[htbp]
 \centering
 \resizebox{\textwidth}{!}{%
 \begin{tabular}{lccccccc}
 \toprule
 120-Cycle Regime ($12\text{L}$, $d_{\text{ffn}}=5{,}632$, $0\%$ Replay) & Day 60 (600) & Day 90 (900) & \textbf{Day 120 (1,200)} & Day-1\% & $\Delta L_{\text{old}}$ & Free Plasticity & Cost (dims/fact) \\
 \midrule
-\texttt{M4\_12L\_Strict99\_HardNull} (Binary) & 100.0\% & 69.0\% & 51.00\% (612) & 100.0\% & +0.06784 & 3.23\% (Wall) & 8.40 \\
+\texttt{M4\_12L\_Strict99\_HardNull} (Binary) & 100.0\% & 69.11\% & 51.00\% (612) & 100.0\% & +0.06784 & 3.23\% (Wall) & 8.40 \\
 \textbf{\texttt{M5\_12L\_SpectralRidge\_L500}} ($\lambda=500$) & \textbf{100.0\%} & \textbf{100.0\%} & \textbf{100.00\% (1,200)} & \textbf{100.0\%} & \textbf{+0.01983} & \textbf{24.61\%} & \textbf{0.61 (Sub-linear)} \\
 \textbf{\texttt{M6\_12L\_SpectralRidge\_L2000}} ($\lambda=2{,}000$) & \textbf{100.0\%} & \textbf{100.0\%} & \textbf{100.00\% (1,200)} & \textbf{100.0\%} & +0.02585 & 12.46\% & 0.48 (Sub-linear) \\
 \bottomrule
@@ -142,7 +148,7 @@ Across \textbf{120 sequential sleep cycles ($1{,}200$ novel facts, $0\%$ replay,
 \label{tab:horizon1200}
 \end{table}
 
-\section{Extension: Literary-Orthogonal Spectral-Ridge Alignment (\texttt{LOSRA})}
+\section{Literary-Orthogonal Spectral-Ridge Alignment (\texttt{LOSRA})}
 Beyond sequential fact consolidation, post-training alignment (SFT/RLHF) suffers from an isomorphic subspace-interference failure: \emph{Mode Collapse and Typicality Bias}, where alignment gradients overwrite a pretrained base model's authentic literary cadence and lexical diversity in favor of generic assistant boilerplate. We generalize our continuous spectral projector to \textbf{Literary-Orthogonal Spectral-Ridge Alignment (\texttt{LOSRA})}, calibrating $P_{\text{lit}} = (I + \lambda \tilde{C}_{\text{lit}})^{-1}$ strictly on a pure Vietnamese literary prose manifold $\mathcal{D}_{\text{lit}}$ ($240$ calibration passages, $54{,}489$ tokens across Nam Cao, Ngo Tat To, Thach Lam, Vu Trong Phung, Phan Khoi, Ho Bieu Chanh, and transcreated classics; $0$ chat tags, $0\%$ overlap with an $80$-work held-out evaluation split) and applying \texttt{LOSRALinear} updates $\Delta W = (B A \cdot s) P_{\text{lit}}$ during Floor-Only on-policy RL (\texttt{floor\_only=True}, removing arbitrary prose caps and protecting artistic anaphora).
 
 \begin{theorem}[Uniform Literary Perturbation Bound under \texttt{LOSRA}]
@@ -152,38 +158,47 @@ Let $\tilde{C}_{\text{lit}} = \frac{1}{v_{\text{scale}}}\,\mathbb{E}_{h \sim \ma
     = v_{\text{scale}}\,\operatorname{tr}\!\Big(M\, P_{\text{lit}} \tilde{C}_{\text{lit}} P_{\text{lit}}\, M^\top\Big)
     \;\le\; \frac{v_{\text{scale}}}{4\lambda}\,\|M\|_F^2,
 \end{equation}
-with equality attained exclusively at $s^* = 1/\lambda$ where $\max_{s \ge 0} \frac{s}{(1+\lambda s)^2} = \frac{1}{4\lambda}$. After alignment, $M P_{\text{lit}}$ folds into $W$ with exact zero approximation error and zero inference overhead.
+with equality attained if and only if every row of $M$ lies in the eigenspace of $\tilde{C}_{\text{lit}}$ with eigenvalue $s^* = 1/\lambda$. After alignment, $M P_{\text{lit}}$ folds into $W$ with exact zero approximation error and zero inference overhead.
 \end{theorem}
+\begin{proof}
+By cyclicity of trace,
+$\mathbb{E}[\|(M P_{\text{lit}})h\|_2^2] = v_{\text{scale}}\,\operatorname{tr}(M (P_{\text{lit}}\tilde{C}_{\text{lit}}P_{\text{lit}}) M^\top)$.
+Since $P_{\text{lit}}$ and $\tilde{C}_{\text{lit}}$ share eigenvectors $V$,
+$P_{\text{lit}}\tilde{C}_{\text{lit}}P_{\text{lit}} = V \operatorname{diag}\!\big(s_i / (1+\lambda s_i)^2\big) V^\top$.
+For $s \ge 0$, $g(s) = s/(1+\lambda s)^2$ satisfies $g'(s) = (1 - \lambda s)/(1+\lambda s)^3 = 0 \iff s^* = 1/\lambda$, where $g(s^*) = 1/(4\lambda)$. Thus $P_{\text{lit}}\tilde{C}_{\text{lit}}P_{\text{lit}} \preceq \frac{1}{4\lambda} I$ in the Loewner order, yielding $\operatorname{tr}(M P_{\text{lit}}\tilde{C}_{\text{lit}}P_{\text{lit}} M^\top) \le \frac{1}{4\lambda}\operatorname{tr}(M M^\top) = \frac{1}{4\lambda}\|M\|_F^2$, with equality if and only if every row of $M$ is supported exclusively on eigenvectors of $\tilde{C}_{\text{lit}}$ attaining $s_i = 1/\lambda$.
+\end{proof}
 
-On a controlled CPU Typicality-Bias benchmark ($d=64$, $35\%$ shared literary syntax corrupted by a noisy preference bias; Figure~\ref{fig:fig9_losra}B--C), unconstrained \texttt{Standard LoRA} ($\lambda=0$) absorbs the bias (true pragmatic MSE $= 0.38321$, pure literary drift $= 2.95224$), whereas \texttt{LOSRA} ($\lambda=500$) blocks bias along $\mathcal{D}_{\text{lit}}$ and wins on \emph{both} axes simultaneously: \textbf{11.4$\times$ lower true pragmatic error ($0.03362$)} and \textbf{7.66M$\times$ lower literary drift ($3.9 \times 10^{-7}$)}, while non-compounding step-delta projection (\texttt{DeltaProj}) traces a smooth Pareto curve across $\lambda \in \{50, 200, 500\}$. Crucially, a candid human audit of LLM-authored Vietnamese SFT dialogues ($N=250$) revealed severe \emph{Rhetorical Typicality Collapse} even when lexical diversity passed every automated check (\texttt{Distinct-3} $= 0.9809$, $0$ blacklist hits, yet rigid $2.00 \pm 0.61$-sentence structure and only $4.4\%$ replies under $15$ words). We therefore purge synthetic AI chat SFT entirely and introduce \textbf{\texttt{LOSRA-Zero}}: pairing $289$ strictly verbatim human multi-turn dialogues ($1{,}970$ turns, $4$--$14$ turns/dialogue, median $12$ words, $58.6\%$ under $15$ words, zero surface keyword censorship) mined from classic Vietnamese literature (zero overlap with the $80$ held-out literary works) with \textbf{SFT-free On-Policy Base Dr.GRPO + Per-Token Reverse-KL} over $80$ user-only prompts (\texttt{scripts/exp\_stage\_b1\_losra\_1b.py}, end-to-end CPU dry-run verified with \texttt{th1\_ratio} $\le 0.09 \ll 1.0$).
+On a controlled CPU Typicality-Bias benchmark ($d=64$, $35\%$ shared literary syntax corrupted by a noisy preference bias; Figure~\ref{fig:fig9_losra}), unconstrained \texttt{Standard LoRA} ($\lambda=0$) absorbs the bias (true pragmatic MSE $= 0.38321$, pure literary drift $= 2.95224$), whereas \texttt{LOSRA} ($\lambda=500$) blocks bias along $\mathcal{D}_{\text{lit}}$ and wins on \emph{both} axes simultaneously: \textbf{11.4$\times$ lower true pragmatic error ($0.03362$)} and \textbf{7.66M$\times$ lower literary drift ($3.9 \times 10^{-7}$)}, while non-compounding step-delta projection (\texttt{DeltaProj}) traces a smooth Pareto curve across $\lambda \in \{50, 200, 500\}$. Crucially, a candid human audit of LLM-authored Vietnamese SFT dialogues ($N=250$) revealed severe \emph{Rhetorical Typicality Collapse} even when lexical diversity passed every automated check (\texttt{Distinct-3} $= 0.9809$, $0$ blacklist hits, yet rigid $2.00 \pm 0.61$-sentence structure and only $4.4\%$ replies under $15$ words). We therefore purge synthetic AI chat SFT entirely and introduce \textbf{\texttt{LOSRA-Zero}}: pairing $289$ strictly verbatim human multi-turn dialogues ($1{,}970$ turns, $4$--$14$ turns/dialogue, median $12$ words, $58.6\%$ under $15$ words, zero surface keyword censorship) mined from classic Vietnamese literature (zero overlap with the $80$ held-out literary works) with \textbf{SFT-free On-Policy Base Dr.GRPO + Per-Token Reverse-KL} over $80$ user-only prompts (\texttt{scripts/exp\_stage\_b1\_losra\_1b.py}, end-to-end CPU dry-run verified with \texttt{th1\_ratio} $\le 0.09 \ll 1.0$).
 
-\begin{figure}[h]
+\begin{figure}[htbp]
 \centering
-\includegraphics[width=\textwidth]{figures/fig9_vn_unified_32k_and_losra_proof.png}
-\caption{Unified v5 foundations and \texttt{LOSRA} mathematical proof: (A) \texttt{VN-Unified-32k} tokenizer benchmark; (B) Theorem~1 exact uniform spectral perturbation ceiling $s/(1+\lambda s)^2 \le 1/(4\lambda)$; and (C) live-computed Typicality-Bias A/B Pareto frontier demonstrating simultaneous pragmatic improvement ($11.4\times$) and literary preservation ($7.66\text{M}\times$).}
+\includegraphics[width=\textwidth]{figures/fig9b_losra_theorem1_and_pareto.png}
+\caption{\texttt{LOSRA} mathematical proof and controlled Typicality-Bias benchmark: (A) Theorem~1 exact uniform spectral perturbation ceiling $s/(1+\lambda s)^2 \le 1/(4\lambda)$; and (B) live-computed Typicality-Bias A/B Pareto frontier demonstrating simultaneous pragmatic improvement ($11.4\times$) and literary preservation ($7.66\text{M}\times$).}
 \label{fig:fig9_losra}
 \end{figure}
 
 \subsection{Real-1B Mechanistic Evidence: Contextual Pragmatics (\texttt{VN-RSA-30}) \& Empirical \texttt{LOSRA} Geometry}
-To test whether surface keyword blacklists (such as banning feudal honorifics like \emph{``lay cu''}, which modern Vietnamese speakers routinely reclaim for playful irony) can be replaced by context-aware neural geometry, we introduce \textbf{\texttt{VN-RSA-30}}: $30$ Vietnamese minimal-pair twins ($60$ utterances across $5$ pragmatic axes: register flip, ironic satire, authentic warmth vs.\ corporate slop, literary anaphora vs.\ degenerate neural loops, and indirect subtext) where every twin shares an \emph{exact identical anchor phrase}, mathematically locking any surface keyword filter at exact \textbf{50.0\%} accuracy. Probing all $20$ layers ($d_{\text{model}}=2{,}048$) of real $991\text{M}$ \texttt{Meiiie-1B v4 Base} vs.\ post-SFT/SimPO \texttt{Meiiie Ngo 1.2} via zero-hyperparameter Leave-One-Pair-Out (LOPO) linear probes and real-1B \texttt{LOSRA} covariance projections ($\lambda=200$, $40$ pure literary calibration passages; Figure~\ref{fig:fig10_vn_rsa}) yields four empirical discoveries:
+Grounded in the Rational Speech Act (RSA) framework~\cite{frank2012rsa}, where irony succeeds through incongruity between literal and contextual listener beliefs, we test whether surface keyword blacklists (such as banning feudal honorifics like \emph{``lay cu''}, which modern Vietnamese speakers routinely reclaim for playful irony) can be replaced by context-aware neural geometry. We introduce \textbf{\texttt{VN-RSA-30}}: $30$ Vietnamese minimal-pair twins ($60$ utterances across $5$ pragmatic axes: register flip, ironic satire, authentic warmth vs.\ corporate slop, literary anaphora vs.\ degenerate neural loops, and indirect subtext) where every twin shares an \emph{exact identical anchor phrase}, mathematically locking any surface keyword filter at exact \textbf{50.0\%} accuracy. Probing all $20$ layers ($d_{\text{model}}=2{,}048$) of real $991\text{M}$ \texttt{Meiiie-1B v4 Base} vs.\ post-SFT/SimPO \texttt{Meiiie Ngo 1.2} via zero-hyperparameter Leave-One-Pair-Out (LOPO) linear probes and real-1B \texttt{LOSRA} covariance projections ($\lambda=200$, $40$ pure literary calibration passages; Figure~\ref{fig:fig10_vn_rsa}) yields four empirical discoveries:
 \begin{enumerate}
     \item \textbf{Sharp Layer-4 Contextual Emergence:} On identical register-flip anchor tokens (\emph{``lay cu''}, \emph{``bam cu''}, \emph{``thua ngai''}), \texttt{Meiiie-1B v4 Base} LOPO accuracy jumps from $17\%$ (\texttt{L00}) and $33\%$ (\texttt{L03}) to \textbf{100.0\% ($6/6$) at \texttt{L04}--\texttt{L19}}. Full-utterance LOPO reaches \textbf{100.0\% ($30/30$) across all five axes at \texttt{L09}--\texttt{L11}} (peak \texttt{L10}: $\text{AUROC}=0.8967$, Cohen's $d=+1.86$; sequence-mean peak \texttt{L07}: $96.7\%$, $\text{AUROC}=0.9356$, $d=+2.25$). Causal-position sanity holds strictly: sentence-initial anchors (\emph{``cai ngheo''} before repetition unfolds) remain near chance at the anchor token ($0\%$--$33\%$) yet reach $100.0\%$ at the final token.
     \item \textbf{Latent Soul Preservation vs.\ Output Bottleneck:} Post-SFT/SimPO \texttt{Meiiie Ngo 1.2} retains intact middle-layer pragmatic geometry (\textbf{100.0\%} at \texttt{L07}, \texttt{L09}--\texttt{L11}; \texttt{L10} $\text{AUROC}=0.9022$). Rather than erasing internal cultural understanding, naive SFT/SimPO pulled robotic \texttt{sft\_v8} slop closer to the base prose subspace ($\rho(\text{Lit},\text{Slop})$ rises $+0.055$ at \texttt{L02} and $+0.026$ at \texttt{L10}) while degrading deep-layer readout on indirect subtext (\texttt{L13}--\texttt{L15}: $100\% \to 83\%$) and artistic-vs-loop discrimination (\texttt{L17}: $83\% \to 67\%$).
     \item \textbf{Monotonic Real-1B \texttt{LOSRA} Separation:} Across every layer \texttt{L02}--\texttt{L19}, living Vietnamese irony aligns strictly closer to pure Vietnamese literature than robotic slop ($\rho(C_{\text{lit}}, C_{\text{irony}}) > \rho(C_{\text{lit}}, C_{\text{slop}})$, peak gap $+0.0874$ at \texttt{L06} and $+0.0772$ at \texttt{L10}), and spectral pass-through energy under $P_{\text{lit}}$ ($\lambda=200$) preserves the exact ordering \textbf{Pure Lit ($0.05\%$--$0.08\%$, $99.93\%$ shielded) $\ll$ Living Irony ($0.89\%$--$3.11\%$) $<$ Robotic Slop ($1.07\%$--$6.04\%$)} (at \texttt{L14}: Slop $3.35\% = 42\times$ Pure Lit and $1.40\times$ Irony). Notably, modern playful \emph{``lay cu''} banter is shielded $1.37\times$--$2.05\times$ more strongly than literal 1939 feudal \emph{``lay cu''} at every layer \texttt{L02}--\texttt{L19}.
-    \item \textbf{Candid Real-1B Anisotropy Caveat:} In deep layers \texttt{L12}--\texttt{L19}, raw uncentered covariance overlap $\rho(C_{\text{lit}}, C_{\text{slop}})$ rises to $0.93$--$0.97$ due to shared Transformer common-mode anisotropy and outlier channels (leaving $42.7\%$--$57.4\%$ free plasticity). This empirical finding directly motivates upgrading raw $C_{\text{lit}}$ to \textbf{Mean-Centered / Contrastive \texttt{LOSRA}} in future work.
+    \item \textbf{Candid Real-1B Anisotropy Caveat:} Consistent with Transformer contextual anisotropy~\cite{ethayarajh2019anisotropy}, in deep layers \texttt{L12}--\texttt{L19}, raw uncentered covariance overlap $\rho(C_{\text{lit}}, C_{\text{slop}})$ rises to $0.93$--$0.97$ due to shared common-mode mean and outlier channels (leaving $42.7\%$--$57.4\%$ free plasticity). This empirical finding directly motivates upgrading raw $C_{\text{lit}}$ to \textbf{Mean-Centered / Contrastive \texttt{LOSRA}} in future work.
 \end{enumerate}
 
-\begin{figure}[h]
+\begin{figure}[htbp]
 \centering
-\includegraphics[width=\textwidth]{figures/fig10_vn_rsa_1b_latent_pragmatics.png}
+\includegraphics[width=0.92\textwidth]{figures/fig10_vn_rsa_1b_latent_pragmatics.png}
 \caption{Research \#53 real $991\text{M}$ \texttt{Meiiie-1B v4} mechanistic audit (zero GPU CU, zero interpolation): (A) \texttt{VN-RSA-30} layer-by-layer LOPO minimal-pair accuracy showing the sharp \texttt{L04} register-flip jump ($17\% \to 100\%$) and \texttt{L09}--\texttt{L11} $100.0\%$ global separation vs.\ the $50.0\%$ surface-regex wall; (B) real-1B subspace overlap $\rho(C_{\text{lit}}, C_{\text{irony}}) > \rho(C_{\text{lit}}, C_{\text{slop}})$ across \texttt{L02}--\texttt{L19} alongside post-SFT slop drift in \texttt{Ngo 1.2}; and (C) empirical \texttt{LOSRA} pass-through energy at $\lambda=200$ confirming $99.93\%$ pure-literature shielding while leaving robotic \texttt{sft\_v8} slop up to $42\times$ more editable at \texttt{L14}.}
 \label{fig:fig10_vn_rsa}
 \end{figure}
 
 \section{Honest Limitations and Future Work}
-To uphold strict scientific integrity, we note five concrete limitations defining our immediate next steps: (1) our multi-view run \texttt{B4} was verified live through $300$ facts before an ephemeral GPU reclaim, and pushing \texttt{M5} to its true saturation horizon ($2{,}000$--$5{,}000+$ facts) with verbatim unedited prose audits remains pending dedicated GPU allocation; (2) cross-format Q\&A generalization (\texttt{P2}: $4.3\%$) demonstrates that declarative Multi-View alone does not induce format-free reasoning on base models, motivating our queued \texttt{B5\_CrossFormat} experiment; (3) while \texttt{LOSRA} is now verified theoretically, on synthetic Typicality-Bias benchmarks, and mechanistically across all $20$ layers of real $991\text{M}$ \texttt{Meiiie-1B v4 Base} vs.\ \texttt{Ngo 1.2} (exposing deep-layer common-mode anisotropy $\rho \approx 0.97$ that motivates mean-centered contrastive \texttt{LOSRA}), full GPU 3-arm \texttt{LOSRA-Zero} post-training (\texttt{scripts/exp\_stage\_b1\_losra\_1b.py}) and blind human Vietnamese A/B evaluation await GPU compute; (4) our facts test single-hop entity-role recall rather than multi-hop relational deduction (e.g., MQuAKE); and (5) replicating our protocol on standard English benchmarks (CounterFact, ZsRE) and $7\text{B}+$ models will establish cross-lingual generality.
+To uphold strict scientific integrity, we note five concrete limitations defining our immediate next steps: (1) our multi-view run \texttt{B4} was verified live through $300$ facts before an ephemeral GPU reclaim, and pushing \texttt{M5} to its true saturation horizon ($2{,}000$--$5{,}000+$ facts) with verbatim unedited prose audits remains pending dedicated GPU allocation; (2) cross-format Q\&A generalization (\texttt{P2}: $4.3\%$) demonstrates that declarative Multi-View alone does not induce format-free reasoning on base models, motivating our queued \texttt{B5\_CrossFormat} experiment; (3) while \texttt{LOSRA} is now verified theoretically, on synthetic Typicality-Bias benchmarks, and mechanistically across all $20$ layers of real $991\text{M}$ \texttt{Meiiie-1B v4 Base} vs.\ \texttt{Ngo 1.2} (exposing deep-layer common-mode anisotropy $\rho \approx 0.97$ that motivates mean-centered contrastive \texttt{LOSRA}), full GPU 3-arm \texttt{LOSRA-Zero} post-training (\texttt{scripts/exp\_stage\_b1\_losra\_1b.py}) and blind human Vietnamese A/B evaluation await GPU compute; (4) our facts test single-hop entity-role recall rather than multi-hop relational deduction (e.g., MQuAKE~\cite{zhong2023mquake}); and (5) replicating our protocol on standard English benchmarks (CounterFact~\cite{meng2022rome}, ZsRE~\cite{levy2017zsre}) and $7\text{B}+$ models will establish cross-lingual generality.
 
-\begin{thebibliography}{9}
+{\footnotesize
+\begin{thebibliography}{11}
+\setlength{\itemsep}{1pt}
 \bibitem{fang2025alphaedit} J. Fang, H. Jiang, K. Wang, Y. Ma, X. Wang, X. He, and T.-S. Chua. \emph{AlphaEdit: Null-Space Constrained Knowledge Editing for Language Models}. ICLR 2025 (Outstanding Paper).
 \bibitem{zeng2019owm} G. Zeng, Y. Chen, B. Cui, and S. Yu. \emph{Continual Learning of Context-Dependent Processing in Neural Networks (Orthogonal Weight Modification)}. Nature Machine Intelligence, 2019.
 \bibitem{kirkpatrick2017ewc} J. Kirkpatrick et al. \emph{Overcoming Catastrophic Forgetting in Neural Networks (EWC)}. PNAS, 2017.
@@ -191,6 +206,10 @@ To uphold strict scientific integrity, we note five concrete limitations definin
 \bibitem{meng2023memit} K. Meng, A. S. Sharma, A. Andonian, Y. Belinkov, and D. Bau. \emph{Mass-Editing Memory in a Transformer (MEMIT)}. ICLR 2023.
 \bibitem{hu2022lora} E. J. Hu et al. \emph{LoRA: Low-Rank Adaptation of Large Language Models}. ICLR 2022.
 \bibitem{shazeer2020swiglu} N. Shazeer. \emph{GLU Variants Improve Transformer}. arXiv:2002.05202, 2020.
+\bibitem{frank2012rsa} M. C. Frank and N. D. Goodman. \emph{Predicting Pragmatic Reasoning in Language Games (Rational Speech Act)}. Science, 336(6084):998, 2012.
+\bibitem{ethayarajh2019anisotropy} K. Ethayarajh. \emph{How Contextual are Contextualized Word Representations? Comparing the Geometry of BERT, ELMo, and GPT-2 Embeddings}. EMNLP 2019.
+\bibitem{zhong2023mquake} Z. Zhong, Z. Wu, C. D. Manning, C. Potts, and D. Chen. \emph{MQuAKE: Assessing Knowledge Editing in Language Models via Multi-Hop Questions}. EMNLP 2023.
+\bibitem{levy2017zsre} O. Levy, M. Seo, E. Choi, and L. Zettlemoyer. \emph{Zero-Shot Relation Extraction via Reading Comprehension (ZsRE)}. CoNLL 2017.
 \end{thebibliography}
-
+}
 \end{document}

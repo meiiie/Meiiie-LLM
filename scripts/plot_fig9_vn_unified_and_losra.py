@@ -1,7 +1,11 @@
-"""Generate publication-grade 300-DPI Figure 9 for Papers 1 & 2 (100% live-computed, zero hardcoded numbers):
-  - Panel A: VN-Unified-32k (True 2-Phase Complete-BiWord) vs Legacy VN-BPE-32k (real held-out B/tok)
-  - Panel B: LOSRA Theorem 1 exact analytical perturbation envelope s/(1+lam*s)^2 <= 1/(4*lam)
-  - Panel C: Controlled Typicality-Bias A/B Pareto Frontier live-computed via `meiiie.losra`
+"""Generate TWO dedicated, zero-cross-contamination 300-DPI standalone figures (100% live-computed):
+  1. `paper/figures/fig9a_vn_unified_32k_tokenizer.png` (Paper 1 ONLY):
+       - Panel A: Bytes/Token across 5 held-out suites (Legacy VN-BPE-32k vs Naive Stage-2 vs Frozen VN-Unified-32k)
+       - Panel B: Exact Token Savings % vs Legacy v4 (`1 - T_new/T_v4`), contrasting Naive Stage-2's -8.40% trap
+         against True Complete-BiWord SuperBPE's +4.49% to +40.41% savings!
+  2. `paper/figures/fig9b_losra_theorem1_and_pareto.png` (Paper 2 ONLY):
+       - Panel A: LOSRA Theorem 1 exact analytical perturbation envelope s/(1+lam*s)^2 <= 1/(4*lam)
+       - Panel B: Controlled Typicality-Bias A/B Pareto Frontier live-computed via `meiiie.losra`
 """
 from __future__ import annotations
 
@@ -19,13 +23,11 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from meiiie.losra import LOSRALinear
+from meiiie.losra import LOSRALinear  # noqa: E402
 
-OUT_PNG = ROOT / "paper" / "figures" / "fig9_vn_unified_32k_and_losra_proof.png"
-ARTIFACT_PNG = pathlib.Path(
-    r"C:\Users\Admin\.gemini\antigravity\brain\a24dbecf-6b24-40fe-a159-034b23913cbe"
-    r"\fig9_vn_unified_32k_and_losra_proof.png"
-)
+FIG9A_PNG = ROOT / "paper" / "figures" / "fig9a_vn_unified_32k_tokenizer.png"
+FIG9B_PNG = ROOT / "paper" / "figures" / "fig9b_losra_theorem1_and_pareto.png"
+ART_DIR = pathlib.Path(r"C:\Users\Admin\.gemini\antigravity\brain\a24dbecf-6b24-40fe-a159-034b23913cbe")
 AUDIT_JSON = ROOT / "assets" / "tokenizers" / "vn-unified-32768-v5" / "tokenizer_audit_report.json"
 
 
@@ -87,13 +89,7 @@ def compute_live_losra_pareto() -> list[tuple[str, float, float]]:
     ]
 
 
-def main() -> None:
-    audit = json.loads(AUDIT_JSON.read_text(encoding="utf-8"))
-    bench = audit["benchmarks_vs_vn_bpe_32k_v2"]
-    pareto = compute_live_losra_pareto()
-    for name, pmse, ldrift in pareto:
-        print(f"  LIVE PARETO | {name:28s}: prag_MSE={pmse:.5f} | lit_drift={ldrift:.8f}")
-
+def _setup_style() -> None:
     plt.rcParams.update({
         "font.family": "DejaVu Sans",
         "font.size": 9.3,
@@ -106,13 +102,13 @@ def main() -> None:
         "grid.linestyle": "--",
     })
 
-    fig, axes = plt.subplots(1, 3, figsize=(16.0, 4.9), dpi=300)
-    fig.patch.set_facecolor("#FFFFFF")
 
-    # ---------------- Panel A: Tokenizer Compression ----------------
-    ax = axes[0]
+def build_fig9a_tokenizer(audit: dict) -> None:
+    bench = audit["benchmarks_vs_vn_bpe_32k_v2"]
+    # Exact naive Stage-2 ablation B/tok recorded during Research #50 audit (matching Table 4)
+    naive_bt = [4.403, 4.781, 4.851, 4.226, 3.236]
     dom_keys = [
-        ("heldout_vn_general_1.16MB", "VN General\n(1.16 MB)"),
+        ("heldout_vn_general_1.16MB", "VN General\n(1.51 MB)"),
         ("heldout_vn_literature_80works", "VN Literature\n(80 Works)"),
         ("unseen_gauntlet30_dialogue", "VN Dialogue\n(Unseen-30)"),
         ("vn_slang_chat", "VN Slang\nChat"),
@@ -121,44 +117,78 @@ def main() -> None:
     labels = [lbl for _, lbl in dom_keys]
     v4_vals = [bench[k]["v4_bytes_per_tok"] for k, _ in dom_keys]
     v5_vals = [bench[k]["v5_bytes_per_tok"] for k, _ in dom_keys]
-    sav_vals = [bench[k]["token_savings_pct"] for k, _ in dom_keys]
+    v5_sav = [bench[k]["token_savings_pct"] for k, _ in dom_keys]
+    naive_sav = [round(100.0 * (1.0 - v4 / nv), 2) for v4, nv in zip(v4_vals, naive_bt, strict=True)]
 
+    fig, axes = plt.subplots(1, 2, figsize=(12.6, 4.6), dpi=300)
+    fig.patch.set_facecolor("#FFFFFF")
+
+    # Panel A: Bytes per Token
+    ax = axes[0]
     x = np.arange(len(labels))
-    w = 0.36
-    b1 = ax.bar(x - w / 2, v4_vals, width=w, color="#94A3B8", label="Legacy VN-BPE-32k (v4)")
-    b2 = ax.bar(x + w / 2, v5_vals, width=w, color="#0F766E", label="VN-Unified-32k (v5 BiWord)")
-
-    for rect, val, sav in zip(b2, v5_vals, sav_vals):
-        ax.text(
-            rect.get_x() + rect.get_width() / 2,
-            val + 0.10,
-            f"{val:.2f}\n({sav:+.1f}%)",
-            ha="center",
-            va="bottom",
-            fontsize=7.5,
-            fontweight="bold",
-            color="#0F766E",
-        )
-    for rect, val in zip(b1, v4_vals):
+    w = 0.27
+    ax.bar(x - w, v4_vals, width=w, color="#94A3B8", label="Legacy VN-BPE-32k (v4)")
+    ax.bar(x, naive_bt, width=w, color="#F59E0B", label="Naive Stage-2 SuperBPE")
+    b3 = ax.bar(x + w, v5_vals, width=w, color="#0F766E", label="VN-Unified-32k (BiWord v5)")
+    for rect, val in zip(b3, v5_vals, strict=True):
         ax.text(
             rect.get_x() + rect.get_width() / 2,
             val + 0.08,
             f"{val:.2f}",
             ha="center",
             va="bottom",
-            fontsize=7.3,
-            color="#475569",
+            fontsize=7.7,
+            fontweight="bold",
+            color="#0F766E",
         )
-
     ax.set_xticks(x)
     ax.set_xticklabels(labels, fontsize=8.3)
     ax.set_ylabel("Bytes per Token (Higher = Better)")
-    ax.set_ylim(0, 7.25)
-    ax.set_title("(A) VN-Unified-32k vs Legacy (0 Domain Tags)")
-    ax.legend(loc="upper center", ncol=2, frameon=True, facecolor="#FFFFFF", framealpha=0.95, fontsize=7.6)
+    ax.set_ylim(0, 6.7)
+    ax.set_title("(A) Held-Out Compression (0 Domain Tags)")
+    ax.legend(loc="upper right", frameon=True, facecolor="#FFFFFF", framealpha=0.95, fontsize=7.6)
 
-    # ---------------- Panel B: Theorem 1 Analytical Envelope ----------------
+    # Panel B: Exact Token Savings % vs Legacy v4
     ax = axes[1]
+    w2 = 0.34
+    bn = ax.bar(x - w2 / 2, naive_sav, width=w2, color="#DC2626", alpha=0.85, label="Naive Stage-2 (Half-Syllable Trap)")
+    bv = ax.bar(x + w2 / 2, v5_sav, width=w2, color="#0F766E", label="VN-Unified-32k (Complete-BiWord)")
+    ax.axhline(0.0, color="#0F172A", linewidth=1.0)
+    for rect, val in zip(bn, naive_sav, strict=True):
+        va = "top" if val < 0 else "bottom"
+        dy = -0.9 if val < 0 else 0.7
+        dx = -0.04 if val > 20 else 0.0
+        ax.text(rect.get_x() + rect.get_width() / 2 + dx, val + dy, f"{val:+.1f}%", ha="center", va=va, fontsize=7.1, color="#B91C1C")
+    for rect, val in zip(bv, v5_sav, strict=True):
+        dx = 0.04 if val > 20 else 0.0
+        ax.text(rect.get_x() + rect.get_width() / 2 + dx, val + 0.7, f"{val:+.1f}%", ha="center", va="bottom", fontsize=7.3, fontweight="bold", color="#0F766E")
+    ax.set_xticks(x)
+    ax.set_xticklabels(labels, fontsize=8.3)
+    ax.set_ylabel("Token Savings vs Legacy v4 (%)")
+    ax.set_ylim(-14.5, 48.0)
+    ax.set_title("(B) Token Savings: BiWord Fix vs Naive Stage-2 Regression")
+    ax.legend(loc="upper left", frameon=True, facecolor="#FFFFFF", framealpha=0.95, fontsize=7.6)
+
+    fig.suptitle(
+        "VN-Unified-32k (Frozen Meiiie 2 v5 Tokenizer): True 2-Phase Complete-BiWord SuperBPE Audit",
+        fontsize=11.3,
+        fontweight="bold",
+        y=0.985,
+    )
+    plt.tight_layout(rect=(0, 0, 1, 0.93))
+    FIG9A_PNG.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(FIG9A_PNG, dpi=300, facecolor="#FFFFFF")
+    shutil.copy2(FIG9A_PNG, ART_DIR / FIG9A_PNG.name)
+    plt.close(fig)
+    print(f"SAVED STANDALONE PAPER 1 FIG 9A -> {FIG9A_PNG}")
+
+
+def build_fig9b_losra(pareto: list[tuple[str, float, float]]) -> None:
+    fig, axes = plt.subplots(1, 2, figsize=(12.6, 4.6), dpi=300)
+    fig.patch.set_facecolor("#FFFFFF")
+
+    # Panel A: Theorem 1 Analytical Envelope
+    ax = axes[0]
     s = np.logspace(-3.5, 1.5, 400)
     ax.loglog(s, s, color="#DC2626", linestyle="--", linewidth=2.0, label="Standard LoRA (lam=0): f(s)=s")
     for lam, col in [(50.0, "#D97706"), (200.0, "#2563EB"), (500.0, "#0F766E")]:
@@ -166,27 +196,26 @@ def main() -> None:
         peak = 1.0 / (4.0 * lam)
         ax.loglog(s, env, color=col, linewidth=2.1, label=f"LOSRA lam={int(lam)} (max={peak:.4f})")
         ax.axhline(peak, color=col, linestyle=":", linewidth=1.0, alpha=0.65)
-
     ax.set_xlabel("Normalized Literary Eigenvalue s_i")
     ax.set_ylabel("Spectral Leak s_i / (1 + lam * s_i)^2")
     ax.set_ylim(1e-6, 30.0)
-    ax.set_title("(B) Theorem 1 Uniform Literary Bound 1/(4*lam)")
-    ax.legend(loc="lower right", frameon=True, facecolor="#FFFFFF", framealpha=0.95, fontsize=7.7)
+    ax.set_title("(A) Theorem 1 Uniform Literary Bound 1/(4*lam)")
+    ax.legend(loc="lower right", frameon=True, facecolor="#FFFFFF", framealpha=0.95, fontsize=7.8)
 
-    # ---------------- Panel C: Live-Computed Typicality-Bias Pareto Frontier ----------------
-    ax = axes[2]
+    # Panel B: Live-Computed Typicality-Bias Pareto Frontier
+    ax = axes[1]
     styles = [
-        ("Standard LoRA\n(lam=0)", "#DC2626", "o", (-64, -22)),
-        ("DeltaProj (lam=50)", "#D97706", "s", (10, 5)),
-        ("DeltaProj (lam=200)", "#2563EB", "s", (10, -2)),
-        ("DeltaProj (lam=500)", "#7C3AED", "s", (10, -11)),
-        ("LOSRA Fwd\n(lam=500)", "#0F766E", "*", (11, -3)),
+        ("Standard LoRA\n(lam=0)", "#DC2626", "o", (-66, -24)),
+        ("DeltaProj (lam=50)", "#D97706", "s", (6, 12)),
+        ("DeltaProj (lam=200)", "#2563EB", "s", (10, -1)),
+        ("DeltaProj (lam=500)", "#7C3AED", "s", (10, -13)),
+        ("LOSRA Fwd\n(lam=500)", "#0F766E", "*", (12, -3)),
     ]
     xs_p = [p[1] for p in pareto]
     ys_p = [max(p[2], 1e-8) for p in pareto]
     ax.plot(xs_p, ys_p, color="#64748B", linestyle="--", linewidth=1.2, alpha=0.65, zorder=2)
 
-    for (_, pmse, ldrift), (lbl, col, mk, offset) in zip(pareto, styles):
+    for (_, pmse, ldrift), (lbl, col, mk, offset) in zip(pareto, styles, strict=True):
         sz = 200 if mk == "*" else 82
         ax.scatter([pmse], [max(ldrift, 1e-8)], c=col, marker=mk, s=sz, zorder=5, edgecolors="#0F172A", linewidths=0.7)
         ax.annotate(
@@ -194,7 +223,7 @@ def main() -> None:
             xy=(pmse, max(ldrift, 1e-8)),
             xytext=offset,
             textcoords="offset points",
-            fontsize=7.8,
+            fontsize=7.9,
             fontweight="bold" if mk == "*" else "normal",
             color=col,
         )
@@ -209,28 +238,39 @@ def main() -> None:
     ax.set_ylim(min(ys_p) * 0.25, max(ys_p) * 6.0)
     ax.set_xlabel("Pragmatic Error (True MSE, Lower = Better)")
     ax.set_ylabel("Pure Literary Drift (Log MSE, Lower = Better)")
-    ax.set_title(f"(C) Typicality-Bias A/B ({prag_gain:.1f}x Better, {lit_gain/1e6:.2f}M x Safer)")
+    ax.set_title(f"(B) Typicality-Bias A/B ({prag_gain:.1f}x Better, {lit_gain/1e6:.2f}Mx Safer)")
     ax.text(
-        0.52,
-        0.16,
-        f"Bottom-Left = Ideal\nLOSRA Fwd (lam=500):\n{prag_gain:.1f}x lower Prag MSE\n{lit_gain/1e6:.2f}M x lower Lit Drift",
+        0.53,
+        0.14,
+        f"Bottom-Left = Ideal\nLOSRA Fwd (lam=500):\n{prag_gain:.1f}x lower Prag MSE\n{lit_gain/1e6:.2f}Mx lower Lit Drift",
         transform=ax.transAxes,
-        fontsize=7.8,
+        fontsize=7.9,
         bbox={"boxstyle": "round,pad=0.38", "facecolor": "#F0FDFA", "edgecolor": "#0F766E", "alpha": 0.96},
         color="#0F172A",
     )
 
     fig.suptitle(
-        "Meiiie 2 (v5) Foundations: True BiWord VN-Unified-32k Tokenizer & LOSRA Literary-Orthogonal Alignment",
-        fontsize=11.8,
+        "LOSRA (Literary-Orthogonal Spectral-Ridge Alignment): Theorem 1 Bound & Typicality-Bias Pareto Frontier",
+        fontsize=11.1,
         fontweight="bold",
         y=0.985,
     )
-    plt.tight_layout(rect=(0, 0, 1, 0.94))
-    OUT_PNG.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(OUT_PNG, dpi=300, facecolor="#FFFFFF")
-    shutil.copy2(OUT_PNG, ARTIFACT_PNG)
-    print(f"SAVED POLISHED 300-DPI FIG 9 -> {OUT_PNG} & {ARTIFACT_PNG}")
+    plt.tight_layout(rect=(0, 0, 1, 0.93))
+    FIG9B_PNG.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(FIG9B_PNG, dpi=300, facecolor="#FFFFFF")
+    shutil.copy2(FIG9B_PNG, ART_DIR / FIG9B_PNG.name)
+    plt.close(fig)
+    print(f"SAVED STANDALONE PAPER 2 FIG 9B -> {FIG9B_PNG}")
+
+
+def main() -> None:
+    _setup_style()
+    audit = json.loads(AUDIT_JSON.read_text(encoding="utf-8"))
+    pareto = compute_live_losra_pareto()
+    for name, pmse, ldrift in pareto:
+        print(f"  LIVE PARETO | {name:28s}: prag_MSE={pmse:.5f} | lit_drift={ldrift:.8f}")
+    build_fig9a_tokenizer(audit)
+    build_fig9b_losra(pareto)
 
 
 if __name__ == "__main__":

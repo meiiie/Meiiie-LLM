@@ -4,8 +4,11 @@
 \usepackage{amsmath,amssymb,amsthm}
 \usepackage{booktabs}
 \usepackage{graphicx}
-\usepackage{hyperref}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage[colorlinks=true,linkcolor=blue!55!black,citecolor=teal!65!black,urlcolor=blue!55!black]{hyperref}
 \usepackage[margin=0.88in]{geometry}
+\setlength{\emergencystretch}{2.5em}
 
 \newtheorem{theorem}{Theorem}
 \newtheorem{proposition}{Proposition}
@@ -18,7 +21,7 @@
 \maketitle
 
 \begin{abstract}
-Sub-quadratic hybrid language models interleaving linear recurrences (Gated DeltaNet, Mamba-2/3) with sparse softmax attention rely on fixed-width local horizontal mixers such as depthwise \texttt{ShortConv-4}~\cite{yang2025gdn} or static \texttt{Canon-4} layers~\cite{allenzhu2025canon} to enable induction. We expose a sharp \emph{Fixed-Kernel Binding Horizon} at key-value separation $g \ge K$, causing even $4\times$-wider static (\texttt{Canon-16}) and dynamic (\texttt{DynShortConv-16}) convolutions to collapse to random chance ($12.6\%$--$13.2\%$) on out-of-distribution (OOD) non-adjacent associative recall. To overcome this barrier, we introduce: (1) \textbf{ElastoCanon} ($M=1$) and \textbf{StackElastoCanon} ($M \ge 2$), $O(Md)$-state, $O(T)$-time content-gated differentiable push-down latches with a fused Triton register-scan kernel supporting native in-register \texttt{doc\_ids} reset ($1.485$~ms at $B=32, T=1024, D=2048$ in BF16: \textbf{64.35$\times$ faster} than PyTorch, \textbf{2.10$\times$ faster} than \texttt{nn.Conv1d(W=4)}, with exact $0.0$ forward/backward cross-document leakage); (2) \textbf{Three-Pillar Symbiotic Co-Emergence}, showing via controlled confound audits that Differential Attention~\cite{ye2025diffattn} is independently decisive even for Gated DeltaNet ($23.5\% \to 88.24\% \pm 13.7\%$ at $g=32$), while \texttt{ElastoCanon + MicroAnchor-2H} achieves \textbf{93.02\% $\pm$ 0.20\%} ($68\times$ tighter seed variance) and \texttt{StackElastoCanon-2} learns an unsupervised LIFO push-down automaton on nested depth-2 clauses (\textbf{96.06\% $\pm$ 0.26\%} outer recall at $g=20$, $63$-token span, $+7.03$~pp over 1-slot); and (3) a mechanistic analysis of \textbf{NoPE-DiffAttn + Interleaved Local-Window RoPE} (extending RNoPE-SWA~\cite{yang2025rnope} and iRoPE~\cite{meta2025llama4} to Gated DeltaNet-2 hybrids), uncovering both the \textbf{Layer-0 Token-SNR Collapse} under unscaled Sandwich Norm and the strict necessity of Differential common-mode noise cancellation ($100.0\%$ vs.\ $13.28\%$ at $16\text{K}$--$32\text{K}$ zero-shot RULER). Across controlled 12-layer ($26$M--$65$M tokens) and 260M warm-cache ($16.4$M tokens) benchmarks spanning Vietnamese, English, and Python, interleaved \texttt{Win512/NoPE-DiffAttn} with \texttt{StackElastoCanon} wins \#1 Vietnamese BPB ($1.4285$), recovers $68.3\%$ of the Python gap and $74.4\%$ of the Macro gap, retains $97.66\%$ at $32\text{K}$ zero-shot with $5.14\times$ KV reduction, and delivers a $+21.5\%$ prefill crossover at $32\text{K}$ alongside $429.6$--$495.6$~TFLOPS compiled FP8/MXFP8 throughput on Blackwell \texttt{sm\_120}. We conclude with a candid assessment of current short-budget token limits and the path to $100\text{B}+$ pretraining.
+Sub-quadratic hybrid language models interleaving linear recurrences (Gated DeltaNet, Mamba-2/3) with sparse softmax attention rely on fixed-width local horizontal mixers such as depthwise \texttt{ShortConv-4}~\cite{yang2025gdn} or static \texttt{Canon-4} layers~\cite{allenzhu2025canon} to enable induction. We expose a sharp \emph{Fixed-Kernel Binding Horizon} at key-value separation $g \ge K$, causing even $4\times$-wider static (\texttt{Canon-16}) and dynamic (\texttt{DynShortConv-16}) convolutions to collapse to random chance ($12.6\%$--$13.2\%$) on out-of-distribution (OOD) non-adjacent associative recall. To overcome this barrier, we introduce: (1) \textbf{ElastoCanon} ($M=1$) and \textbf{StackElastoCanon} ($M \ge 2$), $O(Md)$-state, $O(T)$-time content-gated differentiable push-down latches with a fused Triton register-scan kernel supporting native in-register \texttt{doc\_ids} reset ($1.485$~ms at $B=32, T=1024, D=2048$ in BF16: \textbf{64.35$\times$ faster} than PyTorch, \textbf{2.10$\times$ faster} than \texttt{nn.Conv1d(W=4)}, with exact $0.0$ forward/backward cross-document leakage); (2) \textbf{Three-Pillar Symbiotic Co-Emergence}, showing via controlled confound audits that Differential Attention~\cite{ye2025diffattn} is independently decisive even for Gated DeltaNet ($23.5\% \to 88.24\% \pm 13.7\%$ at $g=32$), while \texttt{ElastoCanon + MicroAnchor-2H} achieves \textbf{93.02\% $\pm$ 0.20\%} ($68\times$ tighter seed variance) and \texttt{StackElastoCanon-2} learns an unsupervised LIFO push-down automaton on nested depth-2 clauses (\textbf{96.06\% $\pm$ 0.26\%} outer recall at $g=20$, $63$-token span, $+7.03$~pp over 1-slot); and (3) a mechanistic analysis of \textbf{NoPE-DiffAttn + Interleaved Local-Window RoPE} (extending RNoPE-SWA~\cite{yang2025rnope} and iRoPE~\cite{meta2025llama4} to Gated DeltaNet-2 hybrids), uncovering both the \textbf{Layer-0 Token-SNR Collapse} under unscaled Sandwich Norm and the strict necessity of Differential common-mode noise cancellation ($100.0\%$ vs.\ $13.28\%$ at $16\text{K}$--$32\text{K}$ zero-shot RULER). Across controlled 12-layer ($26$M--$65$M tokens) and 260M warm-cache ($16.4$M tokens) benchmarks spanning Vietnamese, English, and Python, interleaved \texttt{Win512/NoPE-DiffAttn} with \texttt{StackElastoCanon} wins \#1 Vietnamese BPB ($1.4285$), recovers $68.3\%$ of the Python gap and $74.4\%$ of the Macro gap, retains $97.66\%$ at $32\text{K}$ zero-shot with $5.08\times$--$5.14\times$ KV reduction ($5.00\times$ at $2.57\text{B}$), and delivers a $+21.5\%$ prefill crossover at $32\text{K}$ alongside $429.6$--$495.6$~TFLOPS compiled FP8/MXFP8 throughput on Blackwell \texttt{sm\_120}. We conclude with a candid assessment of current short-budget token limits and the path to $100\text{B}+$ pretraining.
 \end{abstract}
 
 \section{Introduction and Related Work}
@@ -48,8 +51,15 @@ with exact document-boundary reset $c_{t-1}^{(m)} \leftarrow \mathbf{1}[\mathrm{
 \end{proposition}
 
 \begin{proposition}[Layer-0 Token-SNR Collapse under Unscaled Sandwich Norm]
-Let token embeddings be initialized with standard deviation $\sigma_e = 0.02$ so $\|x_0\|_2 \approx \sigma_e \sqrt{d}$, while a Layer-0 Sandwich post-mixer \texttt{RMSNorm} initialized with unit scale $\gamma = 1$ outputs $\|z_0\|_2 \approx \sqrt{d}$. The residual sum $h_1 = x_0 + z_0$ then suffers a token-identity signal-to-noise ratio of $\text{SNR}_0 = \|x_0\|_2 / \|z_0\|_2 \approx \sigma_e = 0.02$, burying token identity inside random initial mixer noise and trapping deep \texttt{NoPE-DiffAttn} models at uniform entropy $\ln(V_{\text{val}})$. Scaling embeddings by $\sqrt{d}$ ($x_0 = \sqrt{d}\,\mathrm{Emb}(x)$) and depth-scaling Sandwich post-norms by $\gamma_0 = 1/\sqrt{2L}$ restores $\text{SNR}_0 = \Theta(\sqrt{L})$, immediately unlocking zero-shot $16\text{K}$--$32\text{K}$ induction.
+Let token embeddings be initialized with i.i.d.\ entries of standard deviation $\sigma_e = 0.02$ so $\|x_0^{\mathrm{raw}}\|_2 \approx \sigma_e \sqrt{d}$, while a Layer-0 Sandwich post-mixer \texttt{RMSNorm} initialized with unit scale $\gamma = 1$ outputs $\|z_0^{\mathrm{raw}}\|_2 \approx \sqrt{d}$. The residual sum $h_1 = x_0^{\mathrm{raw}} + z_0^{\mathrm{raw}}$ suffers a token-identity signal-to-noise ratio of $\text{SNR}_0 = \|x_0^{\mathrm{raw}}\|_2 / \|z_0^{\mathrm{raw}}\|_2 \approx \sigma_e = 0.02$, burying token identity inside random initial mixer noise and trapping deep \texttt{NoPE-DiffAttn} models at uniform entropy $\ln(V_{\text{val}})$. Scaling embeddings by $\sqrt{d}$ ($x_0 = \sqrt{d}\,\mathrm{Emb}(x)$) and depth-scaling Sandwich post-norms by $\gamma_0 = 1/\sqrt{2L}$ restores
+\begin{equation}
+    \text{SNR}_0 = \frac{\|x_0\|_2}{\|z_0\|_2} \approx \frac{\sigma_e d}{\sqrt{d / (2L)}} = \sigma_e \sqrt{2 d L},
+\end{equation}
+yielding a $\sqrt{2 d L}\times$ lift ($0.02 \to 1.28$ at $d=256, L=8$, and $0.02 \to 5.43$ at $d=1536, L=24$) and immediately unlocking zero-shot $16\text{K}$--$32\text{K}$ induction.
 \end{proposition}
+\begin{proof}
+For $\mathrm{Emb}(x) \sim \mathcal{N}(0, \sigma_e^2 I_d)$, $\mathbb{E}[\|x_0\|_2^2] = d \cdot \mathbb{E}[\|\mathrm{Emb}(x)\|_2^2] = \sigma_e^2 d^2$, giving $\|x_0\|_2 \approx \sigma_e d$. For any nonzero mixer output $u_0 \in \mathbb{R}^d$, $\mathrm{RMSNorm}(u_0)$ has exact Euclidean norm $\sqrt{d}$ at unit scale, so post-scaling by $\gamma_0 = (2L)^{-1/2}$ yields $\|z_0\|_2 = \sqrt{d/(2L)}$. Dividing gives $\text{SNR}_0 \approx \sigma_e \sqrt{2 d L}$, strictly larger by $\sqrt{2 d L}$ than the unscaled ratio $\sigma_e$.
+\end{proof}
 
 \section{Hardware Systems: Fused Triton Register Scan, \texttt{F.grouped\_mm} MoE \& Blackwell FP8}
 \paragraph{Fused Triton Register Scan with Native \texttt{doc\_ids} Reset.}
@@ -156,10 +166,10 @@ Model (12L, $d=512$, A100 80 GB) & PPL $\downarrow$ & Ind\% ($18.6\text{k}$) & P
 \label{tab:global_3lang}
 \end{table}
 
-\subsection{260M Interleaved \texttt{Win512/NoPE} Scale-Up, Natural-Text 16K \& 2.57B Roofline}
-On unseen real Vietnamese prose haystacks ($V=32{,}768$ \texttt{T4\_CleanSuperBPE\_32k}), \texttt{FullAttn-RoPE} degrades sharply at $16\text{K}$ ($17.36\% \to 4.86\%$, LM loss $1.588$), whereas \texttt{StackElasto2 + GDN-2 + NoPE-DiffAttn} achieves \#1 prose LM loss (\textbf{0.985}, $-0.603$ nats) with flat $16\text{K}$ retention ($15.62\% \to 14.58\%$). At matched warm-cache $260\text{M}$ scale ($16\text{L}, d=1024$, $1{,}000$ steps $= 16.38\text{M}$ tokens, Blackwell 96 GB, Table~\ref{tab:scale260}), pure Deep-NoPE (\texttt{S1}) lagged \texttt{S0} on Python BPB ($1.5103$ vs.\ $1.4643$), and restricting Local-Window RoPE to a 2-head Layer-0 \texttt{MicroAnchor} (\texttt{S3}: $1.5109$) failed to fix it. Interleaving $50\%$ full-width \textbf{Local-Window Partial-RoPE ($W=512$)} with $50\%$ \textbf{Global \texttt{NoPE-DiffAttn + Log-N}} (\texttt{S4}) resolves the paradox: winning \textbf{\#1 Vietnamese 6-Domain BPB (1.4285)}, matching English within $0.0010$ BPB, recovering \textbf{68.3\% of the Python BPB gap} ($1.5103 \to 1.4789$, $+1.92$~pp induction) and \textbf{74.4\% of the Macro gap} ($1.5520 \to 1.5372$), while slashing 32K KV+state memory by \textbf{5.14$\times$} ($201.5$ vs.\ $1{,}024$~MB). On flagship $2.57\text{B}/0.87\text{B}$ \texttt{MeiiieV5} (Figure~\ref{fig:v5}), real Blackwell CUDA forward achieves exact \textbf{0.0/0.0} cross-document leakage and overtakes an active-matched $0.84\text{B}$ Dense FullAttn 24L baseline at $L=32{,}768$ by \textbf{+21.5\%} ($53.4\text{k}$ vs.\ $43.9\text{k}$~tok/s) despite $3.05\times$ more total parameters.
+\subsection{260M Interleaved \texttt{Win512/NoPE} Scale-Up \& 2.57B Roofline}
+On unseen real Vietnamese prose haystacks ($V=32{,}768$ \texttt{T4\_CleanSuperBPE\_32k}), \texttt{FullAttn-RoPE} degrades sharply at $16\text{K}$ ($17.36\% \to 4.86\%$, LM loss $1.588$), whereas \texttt{StackElasto2 + GDN-2 + NoPE-DiffAttn} achieves \#1 prose LM loss (\textbf{0.985}, $-0.603$ nats) with flat $16\text{K}$ retention ($15.62\% \to 14.58\%$). At matched warm-cache $260\text{M}$ scale ($16\text{L}, d=1024$, $1{,}000$ steps $= 16.38\text{M}$ tokens, Blackwell 96 GB, Table~\ref{tab:scale260}), pure Deep-NoPE (\texttt{S1}) lagged \texttt{S0} on Python BPB ($1.5103$ vs.\ $1.4643$), and restricting Local-Window RoPE to a 2-head Layer-0 \texttt{MicroAnchor} (\texttt{S3}: $1.5109$) failed to fix it. Interleaving $50\%$ full-width \textbf{Local-Window Partial-RoPE ($W=512$)} with $50\%$ \textbf{Global \texttt{NoPE-DiffAttn + Log-N}} (\texttt{S4}) resolves the paradox: winning \textbf{\#1 Vietnamese 6-Domain BPB (1.4285)}, matching English within $0.0010$ BPB, recovering \textbf{68.3\% of the Python BPB gap} ($1.5103 \to 1.4789$, $+1.92$~pp induction) and \textbf{74.4\% of the Macro gap} ($1.5520 \to 1.5372$), while slashing 32K KV+state memory by \textbf{5.08$\times$} ($201.5$ vs.\ $1{,}024$~MB; $5.14\times$ at 8L, $5.00\times$ at 24L $2.57\text{B}$). On flagship $2.57\text{B}/0.87\text{B}$ \texttt{MeiiieV5} (Figure~\ref{fig:v5}), real Blackwell CUDA forward achieves exact \textbf{0.0/0.0} cross-document leakage and overtakes an active-matched $0.84\text{B}$ Dense FullAttn 24L baseline at $L=32{,}768$ by \textbf{+21.5\%} ($53.4\text{k}$ vs.\ $43.9\text{k}$~tok/s) despite $3.05\times$ more total parameters.
 
-\begin{table}[h]
+\begin{table}[htbp]
 \centering
 \resizebox{\textwidth}{!}{%
 \begin{tabular}{lcccccc}
@@ -169,14 +179,14 @@ On unseen real Vietnamese prose haystacks ($V=32{,}768$ \texttt{T4\_CleanSuperBP
 \texttt{S0: Canon4 + GDN-1 + PRoPE50} (Baseline) & 1.4290 & \textbf{1.7031} & \textbf{1.4643} & \textbf{1.5321} & \textbf{61.81} & 1,024 MB \\
 \texttt{S1: Stack2 + GDN-2 + Pure DeepNoPE} & 1.4364 & 1.7094 & 1.5103 & 1.5520 & 57.84 & 384 MB \\
 \texttt{S3: S1 + Layer-0 WinRoPE256 Micro2H} & 1.4342 & 1.7089 & 1.5109 & 1.5513 & 57.99 & 384 MB \\
-\textbf{\texttt{S4: Stack2 + GDN-2 + Interleaved Win512 / NoPE}} & \textbf{1.4285} & 1.7041 & 1.4789 & 1.5372 & 59.76 & \textbf{201.5 MB (5.14$\times$)} \\
+\textbf{\texttt{S4: Stack2 + GDN-2 + Interleaved Win512 / NoPE}} & \textbf{1.4285} & 1.7041 & 1.4789 & 1.5372 & 59.76 & \textbf{201.5 MB (5.08$\times$)} \\
 \bottomrule
 \end{tabular}}
 \caption{Warm-cache 260M multi-domain resolution of the Python-vs-32K paradox on Blackwell 96 GB.}
 \label{tab:scale260}
 \end{table}
 
-\begin{figure}[h]
+\begin{figure}[htbp]
 \centering
 \includegraphics[width=\textwidth]{figures/fig4_meiiie_v5_tokenizer_and_32k_roofline.png}
 \caption{Production \texttt{MeiiieV5} engineering settlement: (A) Fair 150s ISO-time \texttt{Regex()} 5-tokenizer BPB showdown (\texttt{T4\_CleanSuperBPE\_32k} wins \#1 Macro BPB $1.8713$), (B) Blackwell 96 GB 32K prefill crossover ($+21.5\%$ with $3.05\times$ total params), and (C) KV savings + Triton \texttt{doc\_ids} latency ($1.485$~ms).}
@@ -184,16 +194,16 @@ On unseen real Vietnamese prose haystacks ($V=32{,}768$ \texttt{T4\_CleanSuperBP
 \end{figure}
 
 \subsection{Unified-Mind Tokenizer Freeze: \texttt{VN-Unified-32k} (0 Domain Tags)}
-Auditing late-2026 frontier models (\texttt{Claude 5.5}, \texttt{DeepSeek-V4.1}, \texttt{LFM3}, \texttt{Inkling 2}, \texttt{Qwen4}, \texttt{MiniMax-M4}, \texttt{Nanbeige 4.3}) alongside our \texttt{Meiiie-1B v4} post-training postmortem revealed that legacy CTRL-style pretraining domain tags (e.g., \texttt{<|vanhoc|>}, \texttt{<|hoithoai|>}) fragment conceptual space and induce template fossilization. We therefore freeze \texttt{VN-Unified-32k} ($V=32{,}768$, exact 10 pure-ASCII 1-ID structural tokens at IDs $0$--$9$ with $0$ domain tags and an $O(1)$ integer-ID streaming thought filter \texttt{V5StreamThoughtFilter}). Crucially, our controlled ablation reveals a sharp trap in naive two-stage SuperBPE: restarting Stage~2 from raw characters over multi-word spans learns half-syllable trailing-space fragments (\texttt{'n '}, \texttt{'ng '}) and \emph{degrades} held-out Vietnamese compression by \textbf{-8.40\%} ($4.773 \to 4.403$~B/tok). Replacing naive Stage~2 with \textbf{True 2-Phase Complete-BiWord SuperBPE} (Stage~1: $24{,}576$ complete words + atomic single digits $0$--$9$ + 4/8-space Python indents; Stage~2: counting only complete single-token adjacent word bigrams for the remaining $8{,}192$ slots) eliminates half-syllable corruption and odd/even parity bugs while decisively outperforming legacy \texttt{VN-BPE-32k} across every prose, dialogue, and code suite (Table~\ref{tab:tok_v5}, Figure~\ref{fig:v5_tok_losra}A).
+Post-training postmortems of our earlier \texttt{Meiiie-1B v4} checkpoint showed that CTRL-style pretraining domain control codes~\cite{keskar2019ctrl} (e.g., \texttt{<|vanhoc|>}, \texttt{<|hoithoai|>}) fragment conceptual space between literary prose and dialogue and exacerbate template fossilization. Consistent with modern unified foundation-model design, we therefore freeze \texttt{VN-Unified-32k} ($V=32{,}768$, exact 10 pure-ASCII 1-ID structural tokens at IDs $0$--$9$ with $0$ domain tags and an $O(1)$ integer-ID streaming thought filter \texttt{V5StreamThoughtFilter}). Crucially, our controlled ablation reveals a sharp trap in naive two-stage SuperBPE: restarting Stage~2 from raw characters over multi-word spans learns half-syllable trailing-space fragments (\texttt{'n '}, \texttt{'ng '}) and \emph{increases} held-out Vietnamese token count by $+8.40\%$ (token savings \textbf{-8.40\%}, $4.773 \to 4.403$~B/tok). Replacing naive Stage~2 with \textbf{True 2-Phase Complete-BiWord SuperBPE} (Stage~1: $24{,}576$ complete words + atomic single digits $0$--$9$ + 4/8-space Python indents; Stage~2: counting only complete single-token adjacent word bigrams for the remaining $8{,}192$ slots) eliminates half-syllable corruption and odd/even parity bugs while decisively outperforming legacy \texttt{VN-BPE-32k} across every prose, dialogue, and code suite (Table~\ref{tab:tok_v5}, Figure~\ref{fig:v5_tok}).
 
-\begin{table}[h]
+\begin{table}[htbp]
 \centering
 \resizebox{\textwidth}{!}{%
 \begin{tabular}{lcccc}
 \toprule
 Strictly Held-Out Benchmark Suite & Legacy \texttt{VN-BPE-32k} (B/tok) & Naive Stage-2 (B/tok) & \textbf{\texttt{VN-Unified-32k} (B/tok)} & Token Savings vs.\ v4 \\
 \midrule
-Held-Out VN General ($1.16$~MB) & 4.773 & 4.403 (-8.40\%) & \textbf{5.285} & \textbf{+9.70\%} \\
+Held-Out VN General ($1.51$~MB UTF-8) & 4.773 & 4.403 (-8.40\%) & \textbf{5.285} & \textbf{+9.70\%} \\
 Held-Out VN Literature (80 Unseen Works) & 4.850 & 4.781 (-1.44\%) & \textbf{5.371} & \textbf{+9.69\%} \\
 Unseen Gauntlet-30 VN Dialogue & 4.920 & 4.851 (-1.44\%) & \textbf{5.423} & \textbf{+9.27\%} \\
 Casual Vietnamese Slang Chat & 4.416 & 4.226 (-4.49\%) & \textbf{4.624} & \textbf{+4.49\%} \\
@@ -201,15 +211,15 @@ Held-Out Python Stdlib ($197$~KB) & 1.967 & 3.236 (+39.20\%) & \textbf{3.301} & 
 Math Arithmetic (Intentional 1-Digit Split) & 2.664 (fused digits) & 1.466 (atomic) & \textbf{1.508 (100\% atomic)} & 8/8 on \texttt{"20261212"} \\
 \bottomrule
 \end{tabular}}
-\caption{Head-to-head compression audit of frozen \texttt{VN-Unified-32k} ($V=32{,}768$, 0 domain tags, 100\% NFC lossless round-trip, 0 odd/even parity bugs) vs.\ legacy \texttt{VN-BPE-32k} and naive Stage-2 SuperBPE.}
+\caption{Head-to-head compression audit of frozen \texttt{VN-Unified-32k} ($V=32{,}768$, 0 domain tags, 100\% NFC lossless round-trip, 0 odd/even parity bugs) vs.\ legacy \texttt{VN-BPE-32k} and naive Stage-2 SuperBPE. Percentages report exact token savings $1 - T_{\text{new}}/T_{\text{v4}} = 1 - (\text{B/tok})_{\text{v4}}/(\text{B/tok})_{\text{new}}$ (negative = token inflation).}
 \label{tab:tok_v5}
 \end{table}
 
-\begin{figure}[h]
+\begin{figure}[htbp]
 \centering
-\includegraphics[width=\textwidth]{figures/fig9_vn_unified_32k_and_losra_proof.png}
-\caption{Foundations for \texttt{Meiiie 2 (v5)}: (A) Frozen \texttt{VN-Unified-32k} True Complete-BiWord SuperBPE compression gains over legacy \texttt{VN-BPE-32k}; (B)--(C) Companion \texttt{LOSRA} spectral-ridge alignment bound and controlled Typicality-Bias A/B Pareto frontier.}
-\label{fig:v5_tok_losra}
+\includegraphics[width=\textwidth]{figures/fig9a_vn_unified_32k_tokenizer.png}
+\caption{Frozen \texttt{VN-Unified-32k} (\texttt{Meiiie 2 v5}) tokenizer audit: (A) held-out bytes/token across 5 Vietnamese and code domains with 0 domain tags; (B) exact token savings ($1 - T_{\text{new}}/T_{\text{v4}}$), contrasting Naive Stage-2's $-8.40\%$ half-syllable regression against True Complete-BiWord SuperBPE's $+4.49\%$ to $+40.41\%$ gains.}
+\label{fig:v5_tok}
 \end{figure}
 
 \section{Honest Limitations and Future Work}
@@ -222,6 +232,7 @@ We explicitly highlight three current limitations so our claims remain strictly 
 \bibitem{kazemnejad2023nope} A. Kazemnejad, I. Padhi, K. N. Ramamurthy, P. Das, and S. Reddy. \emph{The Impact of Positional Encoding on Length Generalization in Transformers}. NeurIPS 2023.
 \bibitem{yang2025rnope} B. Yang, B. Venkitesh, D. Talupuru, H. Lin, D. Cairuz, P. Blunsom, and A. Locatelli. \emph{RoPE to NoPE and Back Again: A New Hybrid Attention Strategy (RNoPE-SWA)}. NeurIPS 2025.
 \bibitem{meta2025llama4} Meta AI. \emph{The Llama 4 Herd: Interleaved RoPE/NoPE (iRoPE) Long-Context Architecture}. Technical Report, 2025.
+\bibitem{keskar2019ctrl} N. S. Keskar, B. McCann, L. R. Varshney, C. Xiong, and R. Socher. \emph{CTRL: A Conditional Transformer Language Model for Controllable Generation}. arXiv:1909.05858, 2019.
 \end{thebibliography}
 
 \end{document}

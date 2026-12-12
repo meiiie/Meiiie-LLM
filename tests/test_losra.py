@@ -182,3 +182,47 @@ def test_losra_literary_manifold_asset_purity_and_zero_leakage() -> None:
             assert m not in low, f"Chat/control marker {m!r} contaminated literary manifold {r['id']}"
         for tpl in POISONED_TEMPLATES_SFT_V8:
             assert tpl.lower() not in low, f"sft_v8 template contaminated {r['id']}"
+
+
+def test_losra_theorem1_exact_equality_condition() -> None:
+    """Verify Theorem 1 attains exact equality (ratio == 1.0) iff rows of M lie in the s*=1/lam eigenspace."""
+    lam = 25.0
+    d = 16
+    # Construct orthogonal covariance whose first normalized eigenvalue equals exactly s* = 1/lam = 0.04
+    # Let trace(C_tilde) = d = 16 -> first eigenvalue = 0.04, remaining 15 eigenvalues = (16 - 0.04)/15
+    s_star = 1.0 / lam
+    s_rest = (float(d) - s_star) / float(d - 1)
+    x_rows = torch.zeros(2 * d, d)
+    x_rows[0, 0] = (2.0 * d * s_star) ** 0.5
+    for i in range(1, d):
+        x_rows[i, i] = (2.0 * d * s_rest) ** 0.5
+
+    base = nn.Linear(d, d, bias=False)
+    arm = LOSRALinear(base, rank=1, alpha=1.0, lam=lam)
+    arm.calibrate_literary_projector(x_rows, lam=lam)
+    with torch.no_grad():
+        # Support M = B @ A strictly on e_0 (eigenvalue s* = 1/lam) -> ratio must equal 1.0000!
+        arm.A.weight.zero_()
+        arm.A.weight[0, 0] = 1.0
+        arm.B.weight.normal_(std=0.5)
+    chk = arm.verify_theorem1_on_samples(x_rows)
+    assert abs(chk["ratio"] - 1.0) < 1e-4, f"Expected exact Theorem 1 equality 1.0, got {chk['ratio']}"
+
+
+def test_batched_static_kv_cache_differential_parity() -> None:
+    """@poteto Layer 3 Differential Test: Batched static KV-cache decode matches exact full forward."""
+    from meiiie.config import MeiiieConfig
+    from meiiie.model import MeiiieV2
+
+    torch.manual_seed(1234)
+    cfg = MeiiieConfig(vocab_size=128, d_model=64, n_layers=2, n_heads=4, n_kv_heads=2, ffn_hidden=128, max_seq_len=64)
+    m = MeiiieV2(cfg).eval()
+    x = torch.randint(4, 120, (4, 10), dtype=torch.long)
+    with torch.no_grad():
+        full_logits = m(x, respect_doc_boundaries=False)["logits"]
+        l_pre, kv = m.forward_step(x[:, :-2], None, respect_doc_boundaries=False, last_token_only=True, max_cache_len=16)
+        l_n1, kv = m.forward_step(x[:, -2:-1], kv, respect_doc_boundaries=False, last_token_only=True)
+        l_n2, _ = m.forward_step(x[:, -1:], kv, respect_doc_boundaries=False, last_token_only=True)
+    assert float((full_logits[:, -3:-2] - l_pre).abs().max().item()) < 1e-4
+    assert float((full_logits[:, -2:-1] - l_n1).abs().max().item()) < 1e-4
+    assert float((full_logits[:, -1:] - l_n2).abs().max().item()) < 1e-4
