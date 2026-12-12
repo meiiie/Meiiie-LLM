@@ -7,10 +7,11 @@ Architecture (Synthesizing Dec 2026 RLMT / OPSD + Verbatim Novel Dialogue Extrac
     240 passages / ~54.5k tokens; 0% overlap with 80 held-out literary works).
   - Phase 1 (Verbatim Human Turn-Taking + Anti-Fossilization under LOSRA):
       * Unlearns ONLY the 18 poisoned `sft_v8` templates (`F.relu(4.2 - l_f)`).
-      * Grounds multi-turn `<|user|>/<|assistant|>/<|end|>` cadence strictly on 274 VERBATIM
-        non-feudal human multi-turn literary dialogues (`assets/verbatim_literary_dialogues_vi_v1.jsonl`,
+      * Grounds multi-turn `<|user|>/<|assistant|>/<|end|>` cadence strictly on 289 VERBATIM
+        human multi-turn literary dialogues (`assets/verbatim_literary_dialogues_vi_v1.jsonl`,
         4 to 14 turns each from Nam Cao, Thach Lam, Vu Trong Phung, Ngo Tat To, Le Van Truong,
-        Ho Bieu Chanh, Chekhov, Soseki, Maupassant; 0% LLM rewriting, 0% heldout work overlap!).
+        Ho Bieu Chanh, Chekhov, Soseki, Maupassant; 0% LLM rewriting, 0% surface keyword censorship,
+        0% heldout work overlap!).
   - Phase 2 (Pure SFT-Free On-Policy Base Dr.GRPO + Per-Token Reverse-KL Base Anchor under LOSRA):
       * Samples G=8 on-policy rollouts directly from `Meiiie-1B v4 Base` on 80 strictly USER-ONLY
         modern Vietnamese prompts (`assets/unlabeled_user_prompts_vi_v1.jsonl`, 0 AI targets,
@@ -48,17 +49,17 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from meiiie.chat_format import format_messages_prompt, get_stop_token_ids
-from meiiie.config import MeiiieConfig
-from meiiie.dialogue_hygiene import POISONED_TEMPLATES_SFT_V8
-from meiiie.losra import (
+from meiiie.chat_format import format_messages_prompt, get_stop_token_ids  # noqa: E402
+from meiiie.config import MeiiieConfig  # noqa: E402
+from meiiie.dialogue_hygiene import POISONED_TEMPLATES_SFT_V8  # noqa: E402
+from meiiie.losra import (  # noqa: E402
     LOSRALinear,
     compute_creative_entropy_metrics,
     compute_trace_normalized_covariance,
     measure_subspace_overlap,
 )
-from meiiie.model import MeiiieV2
-from meiiie.pragmatic_soul import (
+from meiiie.model import MeiiieV2  # noqa: E402
+from meiiie.pragmatic_soul import (  # noqa: E402
     UNSEEN_SOUL_GAUNTLET_30,
     score_pragmatic_soul_reply,
 )
@@ -319,7 +320,7 @@ def encode_verbatim_dialogue(tok: Tokenizer, messages: list[dict[str, str]], max
             flags.extend([0] * len(u))
         elif m["role"] == "assistant":
             h = tok.encode("<|assistant|>", add_special_tokens=False).ids
-            body = tok.encode(m["content"], add_special_tokens=False).ids + [end_id]
+            body = [*tok.encode(m["content"], add_special_tokens=False).ids, end_id]
             ids.extend(h)
             flags.extend([0] * len(h))
             ids.extend(body)
@@ -537,7 +538,7 @@ def run_ab_arm(
         kl_acc = torch.tensor(0.0, device=device)
         valid_g = 0
         for gen, adv in zip(rollouts, advs, strict=True):
-            a_ids = tok.encode(gen, add_special_tokens=False).ids + [end_id]
+            a_ids = [*tok.encode(gen, add_special_tokens=False).ids, end_id]
             full = p_ids + a_ids
             if len(full) > 512 or len(a_ids) < 2:
                 continue

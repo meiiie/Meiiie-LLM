@@ -1,12 +1,14 @@
-"""Extract 100% VERBATIM non-feudal multi-turn Vietnamese human dialogues (4 to 14 turns)
+"""Extract 100% VERBATIM multi-turn Vietnamese human dialogues (4 to 14 turns)
 directly from classic Vietnamese literature (Nam Cao, Vu Trong Phung, Thach Lam, Ngo Tat To,
 Le Van Truong, Ho Bieu Chanh, Phan Khoi) and transcreated world classics (Chekhov, Soseki,
 Dostoevsky, Maupassant, O. Henry).
 
-Strict anti-slop & anti-leakage invariants:
+Strict anti-slop & pragmatic-integrity invariants:
   - ZERO LLM rewriting. Every word is verbatim human literary speech.
+  - ZERO surface-keyword censorship (NO regex banning idioms like "lạy cụ" or "bẩm cụ", which carry
+    vital pragmatic humor & satire in living Vietnamese; instead tags each dialogue with author/work
+    contextual provenance so the model learns register awareness rather than keyword blindness!).
   - ZERO 3rd-person narrator lead-in/action bleed (rejects trailing ':', narrator verbs, etc.).
-  - ZERO feudal court honorifics ("bẩm cụ", "lạy quan", "suất sưu", ...).
   - ZERO overlap with the 80 `heldout_eval` works in `assets/losra_literary_manifold_vi.jsonl`.
   - ZERO em-dashes (`\u2014`).
 """
@@ -25,13 +27,6 @@ WIKISOURCE_PATH = ROOT / "assets" / "public_books" / "vi_wikisource_clean.jsonl"
 CLASSICS_PATH = ROOT / "assets" / "literary_gold" / "world_classics_transcreated_pure_v1.jsonl"
 MANIFOLD_PATH = ROOT / "assets" / "losra_literary_manifold_vi.jsonl"
 OUT_PATH = ROOT / "assets" / "verbatim_literary_dialogues_vi_v1.jsonl"
-
-FEUDAL_RE = re.compile(
-    r"\b(bẩm\b|lạy ông|lạy bà|lạy cụ|lạy quan|quan lớn|quan phủ|quan huyện|quan trên|"
-    r"nhà cháu|chúng con|suất sưu|lý trưởng|tuần đinh|cai lệ|chánh tổng|thầy đề|ông tuần|"
-    r"cụ tuần|ông đốc|bà nghị|cụ nghị|công đường|tiểu nhân|dạ bẩm)\b",
-    re.IGNORECASE,
-)
 
 # Reject 3rd-person narrator sentences masquerading as spoken dialogue turns
 NARRATOR_BLEED_RE = re.compile(
@@ -174,8 +169,6 @@ def main() -> None:
                     continue
                 turns = ch[:n_even]
                 joined = " ".join(turns)
-                if FEUDAL_RE.search(joined):
-                    continue
                 avg_words = sum(len(t.split()) for t in turns) / len(turns)
                 if avg_words < 4.5:
                     continue

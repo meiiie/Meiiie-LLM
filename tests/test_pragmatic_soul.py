@@ -181,7 +181,6 @@ def test_verbatim_literary_dialogues_purity_and_zero_leakage() -> None:
     """Contract test for 100% verbatim human multi-turn literary dialogues (0 AI slop, 0 heldout leak)."""
     import json
     import pathlib
-    import re
     import unicodedata
 
     root = pathlib.Path(__file__).resolve().parent.parent
@@ -198,7 +197,6 @@ def test_verbatim_literary_dialogues_purity_and_zero_leakage() -> None:
     }
     rows = [json.loads(ln) for ln in raw.splitlines() if ln.strip()]
     assert len(rows) >= 200
-    feudal_re = re.compile(r"\b(bẩm\b|lạy quan|quan phủ|suất sưu|dạ bẩm)\b", re.IGNORECASE)
     short_asst = 0
     tot_asst = 0
     for r in rows:
@@ -207,7 +205,6 @@ def test_verbatim_literary_dialogues_purity_and_zero_leakage() -> None:
         assert 4 <= len(msgs) <= 14 and len(msgs) % 2 == 0
         for m in msgs:
             assert not m["content"].endswith(":"), f"Narrator lead-in leaked in {r['id']}"
-            assert not feudal_re.search(m["content"]), f"Feudal honorific leaked in {r['id']}"
             if m["role"] == "assistant":
                 tot_asst += 1
                 if len(m["content"].split()) < 15:
