@@ -142,8 +142,30 @@ Across \textbf{120 sequential sleep cycles ($1{,}200$ novel facts, $0\%$ replay,
 \label{tab:horizon1200}
 \end{table}
 
+\section{Extension: Literary-Orthogonal Spectral-Ridge Alignment (\texttt{LOSRA})}
+Beyond sequential fact consolidation, post-training alignment (SFT/RLHF) suffers from an isomorphic subspace-interference failure: \emph{Mode Collapse and Typicality Bias}, where alignment gradients overwrite a pretrained base model's authentic literary cadence and lexical diversity in favor of generic assistant boilerplate. We generalize our continuous spectral projector to \textbf{Literary-Orthogonal Spectral-Ridge Alignment (\texttt{LOSRA})}, calibrating $P_{\text{lit}} = (I + \lambda \tilde{C}_{\text{lit}})^{-1}$ strictly on a pure Vietnamese literary prose manifold $\mathcal{D}_{\text{lit}}$ ($240$ calibration passages, $54{,}489$ tokens across Nam Cao, Ngo Tat To, Thach Lam, Vu Trong Phung, Phan Khoi, Ho Bieu Chanh, and transcreated classics; $0$ chat tags, $0\%$ overlap with an $80$-work held-out evaluation split) and applying \texttt{LOSRALinear} updates $\Delta W = (B A \cdot s) P_{\text{lit}}$ during Floor-Only on-policy RL (\texttt{floor\_only=True}, removing arbitrary prose caps and protecting artistic anaphora).
+
+\begin{theorem}[Uniform Literary Perturbation Bound under \texttt{LOSRA}]
+Let $\tilde{C}_{\text{lit}} = \frac{1}{v_{\text{scale}}}\,\mathbb{E}_{h \sim \mathcal{D}_{\text{lit}}}[h h^\top] = V \operatorname{diag}(s_1,\dots,s_d) V^\top$ be the trace-normalized covariance of pure literary activations with $v_{\text{scale}} = \operatorname{tr}(\mathbb{E}[h h^\top])/d$, and let $P_{\text{lit}} = (I + \lambda \tilde{C}_{\text{lit}})^{-1}$ for $\lambda > 0$. Then for \emph{any} bounded adapter matrix $M = s B A \in \mathbb{R}^{d_{\text{out}} \times d}$, the expected squared activation drift on the literary manifold satisfies the uniform, spectrum-independent upper bound
+\begin{equation}
+    \mathbb{E}_{h \sim \mathcal{D}_{\text{lit}}}\!\Big[\big\| (M P_{\text{lit}})\, h \big\|_2^2\Big]
+    = v_{\text{scale}}\,\operatorname{tr}\!\Big(M\, P_{\text{lit}} \tilde{C}_{\text{lit}} P_{\text{lit}}\, M^\top\Big)
+    \;\le\; \frac{v_{\text{scale}}}{4\lambda}\,\|M\|_F^2,
+\end{equation}
+with equality attained exclusively at $s^* = 1/\lambda$ where $\max_{s \ge 0} \frac{s}{(1+\lambda s)^2} = \frac{1}{4\lambda}$. After alignment, $M P_{\text{lit}}$ folds into $W$ with exact zero approximation error and zero inference overhead.
+\end{theorem}
+
+On a controlled CPU Typicality-Bias benchmark ($d=64$, $35\%$ shared literary syntax corrupted by a noisy preference bias; Figure~\ref{fig:fig9_losra}B--C), unconstrained \texttt{Standard LoRA} ($\lambda=0$) absorbs the bias (true pragmatic MSE $= 0.38321$, pure literary drift $= 2.95224$), whereas \texttt{LOSRA} ($\lambda=500$) blocks bias along $\mathcal{D}_{\text{lit}}$ and wins on \emph{both} axes simultaneously: \textbf{11.4$\times$ lower true pragmatic error ($0.03362$)} and \textbf{7.66M$\times$ lower literary drift ($3.9 \times 10^{-7}$)}, while non-compounding step-delta projection (\texttt{DeltaProj}) traces a smooth Pareto curve across $\lambda \in \{50, 200, 500\}$. Combined with our $250$-dialogue hand-crafted Vietnamese pragmatic \texttt{<nghi>} seed suite ($0$ hygiene violations, $0\%$ eval overlap, \texttt{Distinct-2} $= 0.8178$, \texttt{Distinct-3} $= 0.9809$), the full 3-arm 1B GPU protocol (\texttt{scripts/exp\_stage\_b1\_losra\_1b.py}) has passed end-to-end CPU dry-run verification (\texttt{th1\_ratio} $= 0.0885 \le 1.0$) and is queued for real-1B GPU execution.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\textwidth]{figures/fig9_vn_unified_32k_and_losra_proof.png}
+\caption{Unified v5 foundations and \texttt{LOSRA} mathematical proof: (A) \texttt{VN-Unified-32k} tokenizer benchmark; (B) Theorem~1 exact uniform spectral perturbation ceiling $s/(1+\lambda s)^2 \le 1/(4\lambda)$; and (C) live-computed Typicality-Bias A/B Pareto frontier demonstrating simultaneous pragmatic improvement ($11.4\times$) and literary preservation ($7.66\text{M}\times$).}
+\label{fig:fig9_losra}
+\end{figure}
+
 \section{Honest Limitations and Future Work}
-To uphold strict scientific integrity, we note four concrete limitations defining our immediate next steps: (1) our multi-view run \texttt{B4} was verified live through $300$ facts before an ephemeral GPU reclaim, and pushing \texttt{M5} to its true saturation horizon ($2{,}000$--$5{,}000+$ facts) with verbatim unedited prose audits remains pending dedicated GPU allocation; (2) cross-format Q\&A generalization (\texttt{P2}: $4.3\%$) demonstrates that declarative Multi-View alone does not induce format-free reasoning on base models, motivating mixed-format and instruction-manifold consolidation; (3) our facts test single-hop entity-role recall rather than multi-hop relational deduction (e.g., MQuAKE); and (4) replicating our protocol on standard English benchmarks (CounterFact, ZsRE) and $7\text{B}+$ models will establish cross-lingual generality.
+To uphold strict scientific integrity, we note five concrete limitations defining our immediate next steps: (1) our multi-view run \texttt{B4} was verified live through $300$ facts before an ephemeral GPU reclaim, and pushing \texttt{M5} to its true saturation horizon ($2{,}000$--$5{,}000+$ facts) with verbatim unedited prose audits remains pending dedicated GPU allocation; (2) cross-format Q\&A generalization (\texttt{P2}: $4.3\%$) demonstrates that declarative Multi-View alone does not induce format-free reasoning on base models, motivating our queued \texttt{B5\_CrossFormat} experiment; (3) full 1B 3-arm \texttt{LOSRA} post-training (\texttt{scripts/exp\_stage\_b1\_losra\_1b.py}) is verified theoretically and on synthetic CPU benchmarks, while real 1B blind Vietnamese A/B evaluation awaits GPU compute; (4) our facts test single-hop entity-role recall rather than multi-hop relational deduction (e.g., MQuAKE); and (5) replicating our protocol on standard English benchmarks (CounterFact, ZsRE) and $7\text{B}+$ models will establish cross-lingual generality.
 
 \begin{thebibliography}{9}
 \bibitem{fang2025alphaedit} J. Fang, H. Jiang, K. Wang, Y. Ma, X. Wang, X. He, and T.-S. Chua. \emph{AlphaEdit: Null-Space Constrained Knowledge Editing for Language Models}. ICLR 2025 (Outstanding Paper).

@@ -175,3 +175,46 @@ def test_poke_and_fable52_executable_soul_invariants() -> None:
         category="philosophy_satire",
     )
     assert any(r.startswith("prompt_echo_opener:") for r in echo["reasons"])
+
+
+def test_pragmatic_seeds_250_asset_purity_and_eval_disjointness() -> None:
+    """Deterministic contract enforcing 250 golden pragmatic seeds have 0 defects and 0% eval overlap."""
+    import json
+    import pathlib
+
+    from meiiie.dialogue_hygiene import scan_dialogue_row
+
+    path = pathlib.Path(__file__).resolve().parent.parent / "assets" / "pragmatic_nghi_seeds_vi_v1.jsonl"
+    assert path.exists(), f"Missing 250-seed corpus: {path}"
+    raw = path.read_text(encoding="utf-8")
+    assert "\u2014" not in raw, "Em-dash leaked into pragmatic_nghi_seeds_vi_v1.jsonl!"
+
+    rows = [json.loads(line) for line in raw.splitlines() if line.strip()]
+    assert len(rows) == 250
+    assert len({r["id"] for r in rows}) == 250
+
+    unseen_prompts = {
+        [m["content"] for m in g["messages"] if m["role"] == "user"][-1].strip().lower()
+        for g in UNSEEN_SOUL_GAUNTLET_30
+    }
+    for row in rows:
+        msgs = row["messages"]
+        last_u = [m["content"] for m in msgs if m["role"] == "user"][-1]
+        last_a = [m["content"] for m in msgs if m["role"] == "assistant"][-1]
+        assert last_u.strip().lower() not in unseen_prompts, f"Eval leak in {row['id']}"
+
+        clean_msgs = [
+            {"role": "assistant", "content": parse_nghi_response(m["content"]).spoken_text}
+            if m["role"] == "assistant"
+            else m
+            for m in msgs
+        ]
+        assert not scan_dialogue_row({"messages": clean_msgs}, min_asst_chars=12, check_naturalness=False)
+        sc = score_pragmatic_soul_reply(
+            last_u,
+            last_a,
+            category=row["category"],
+            require_nghi_tags=True,
+            floor_only=True,
+        )
+        assert not sc["reasons"], f"Scorer failed on {row['id']}: {sc['reasons']}"

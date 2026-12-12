@@ -150,3 +150,35 @@ def test_floor_only_preserves_nam_cao_artistic_repetition_and_catches_loops() ->
 
     ent = compute_creative_entropy_metrics([nam_cao_anaphora])
     assert ent["distinct_2"] > 0.75 and ent["unigram_entropy_nats"] > 3.0
+
+
+def test_losra_literary_manifold_asset_purity_and_zero_leakage() -> None:
+    """Deterministic contract enforcing pure Vietnamese literature & 0% calib/eval leakage."""
+    import json
+    import pathlib
+
+    from meiiie.dialogue_hygiene import POISONED_TEMPLATES_SFT_V8
+
+    path = pathlib.Path(__file__).resolve().parent.parent / "assets" / "losra_literary_manifold_vi.jsonl"
+    assert path.exists(), f"Missing LOSRA pure literary manifold: {path}"
+    raw = path.read_text(encoding="utf-8")
+    assert "\u2014" not in raw, "Em-dash leaked into LOSRA literary manifold!"
+
+    rows = [json.loads(line) for line in raw.splitlines() if line.strip()]
+    cal = [r for r in rows if r["split"] == "calibration"]
+    hld = [r for r in rows if r["split"] == "heldout_eval"]
+    assert len(cal) >= 200 and len(hld) >= 64
+
+    # Strict zero ID / text / (author, work) leakage between calibration and heldout_eval
+    assert not ({r["id"] for r in cal} & {r["id"] for r in hld})
+    assert not ({r["text"] for r in cal} & {r["text"] for r in hld})
+    assert not ({(r["author"], r["work"]) for r in cal} & {(r["author"], r["work"]) for r in hld})
+
+    forbidden = ("<|nguoidung|>", "<|troly|>", "<|hoithoai|>", "<nghi>", "user:", "assistant:")
+    for r in rows:
+        low = r["text"].lower()
+        assert len(r["text"]) >= 400
+        for m in forbidden:
+            assert m not in low, f"Chat/control marker {m!r} contaminated literary manifold {r['id']}"
+        for tpl in POISONED_TEMPLATES_SFT_V8:
+            assert tpl.lower() not in low, f"sft_v8 template contaminated {r['id']}"

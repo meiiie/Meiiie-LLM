@@ -100,3 +100,37 @@ def test_v5_stream_thought_filter_property_batch_vs_stream_parity() -> None:
         assert s_sp == b_sp
         assert controls.isdisjoint(s_th)
         assert controls.isdisjoint(s_sp)
+
+
+def test_vn_unified_32k_v5_frozen_tokenizer_contract() -> None:
+    """Deterministic contract locking frozen Meiiie 2 (v5) VN-Unified-32k tokenizer invariants."""
+    import pathlib
+    import unicodedata
+
+    from tokenizers import Tokenizer
+
+    tok_path = pathlib.Path(__file__).resolve().parent.parent / "assets" / "tokenizers" / "vn-unified-32768-v5" / "tokenizer.json"
+    assert tok_path.exists(), f"Missing frozen VN-Unified-32k tokenizer: {tok_path}"
+    tok = Tokenizer.from_file(str(tok_path))
+    assert tok.get_vocab_size() == 32768
+
+    # Exact 10 pure-ASCII 1-ID structural control tokens at 0..9
+    for expected_id, tok_str in zip(V5_TOKENS.ordered_ids(), V5_TOKENS.ordered_tokens(), strict=True):
+        assert tok.token_to_id(tok_str) == expected_id
+        assert tok.encode(tok_str).ids == [expected_id]
+
+    # Zero legacy CTRL domain tags in vocab
+    for banned in LEGACY_BANNED_DOMAIN_TAGS:
+        assert tok.token_to_id(banned) is None
+
+    # Exact 1-digit arithmetic atomicity
+    assert len(tok.encode("20261212").ids) == 8
+
+    # Complete Vietnamese compound biword + zero odd/even parity bug
+    even_toks = [tok.decode([tid]) for tid in tok.encode("Việt Nam rất đẹp", add_special_tokens=False).ids]
+    odd_toks = [tok.decode([tid]) for tid in tok.encode("ở Việt Nam rất đẹp", add_special_tokens=False).ids]
+    assert "Việt Nam" in even_toks and " Việt Nam" in odd_toks
+
+    # Lossless NFC & NFD->NFC roundtrip
+    sample = unicodedata.normalize("NFD", "Lão Hạc thổi cái mồi rơm, châm đóm.\n    return x * 2026\n")
+    assert tok.decode(tok.encode(sample).ids, skip_special_tokens=False) == unicodedata.normalize("NFC", sample)

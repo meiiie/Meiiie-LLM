@@ -1,0 +1,131 @@
+{
+  "name": "VN-Unified-32k (Meiiie 2 v5 True 2-Phase BiWord SuperBPE)",
+  "vocab_size": 32768,
+  "stage1_vocab": 24576,
+  "phase2_biwords": 8192,
+  "special_tokens_0_to_9": [
+    "<|pad|>",
+    "<|unk|>",
+    "<|bos|>",
+    "<|eos|>",
+    "<|hethong|>",
+    "<|nguoidung|>",
+    "<|meiiie|>",
+    "<|nghi|>",
+    "<|/nghi|>",
+    "<|het|>"
+  ],
+  "legacy_domain_tags_count": 0,
+  "single_digit_split_verified": true,
+  "nfc_roundtrip_verified": true,
+  "stream_thought_filter_verified": true,
+  "parity_check_even": [
+    "Việt Nam",
+    " rất",
+    " đẹp"
+  ],
+  "parity_check_odd": [
+    "ở",
+    " Việt Nam",
+    " rất",
+    " đẹp"
+  ],
+  "benchmarks_vs_vn_bpe_32k_v2": {
+    "heldout_vn_general_1.16MB": {
+      "bytes": 1509048,
+      "v4_tokens": 316186,
+      "v5_tokens": 285526,
+      "v4_bytes_per_tok": 4.7727,
+      "v5_bytes_per_tok": 5.2852,
+      "token_savings_pct": 9.7,
+      "v5_tok_per_word": 1.1273
+    },
+    "heldout_vn_literature_80works": {
+      "bytes": 96531,
+      "v4_tokens": 19902,
+      "v5_tokens": 17973,
+      "v4_bytes_per_tok": 4.8503,
+      "v5_bytes_per_tok": 5.3709,
+      "token_savings_pct": 9.69,
+      "v5_tok_per_word": 1.0876
+    },
+    "unseen_gauntlet30_dialogue": {
+      "bytes": 3769,
+      "v4_tokens": 766,
+      "v5_tokens": 695,
+      "v4_bytes_per_tok": 4.9204,
+      "v5_bytes_per_tok": 5.423,
+      "token_savings_pct": 9.27,
+      "v5_tok_per_word": 1.0611
+    },
+    "vn_slang_chat": {
+      "bytes": 786,
+      "v4_tokens": 178,
+      "v5_tokens": 170,
+      "v4_bytes_per_tok": 4.4157,
+      "v5_bytes_per_tok": 4.6235,
+      "token_savings_pct": 4.49,
+      "v5_tok_per_word": 1.1565
+    },
+    "heldout_python_stdlib": {
+      "bytes": 197470,
+      "v4_tokens": 100376,
+      "v5_tokens": 59818,
+      "v4_bytes_per_tok": 1.9673,
+      "v5_bytes_per_tok": 3.3012,
+      "token_savings_pct": 40.41,
+      "v5_tok_per_word": 2.6437
+    },
+    "math_arithmetic_stress": {
+      "bytes": 24539,
+      "v4_tokens": 9212,
+      "v5_tokens": 16270,
+      "v4_bytes_per_tok": 2.6638,
+      "v5_bytes_per_tok": 1.5082,
+      "token_savings_pct": -76.62,
+      "v5_tok_per_word": 2.8544
+    }
+  },
+  "top_40_learned_biwords": [
+    " có thể",
+    " Việt Nam",
+    " là một",
+    " cho biết",
+    " sử dụng",
+    " tổ chức",
+    " thời gian",
+    " phát triển",
+    " thực hiện",
+    " hoạt động",
+    " Hà Nội",
+    " Trung Quốc",
+    " một số",
+    " khu vực",
+    " đầu tư",
+    " thế giới",
+    " gia đình",
+    " không có",
+    " đầu tiên",
+    " xây dựng",
+    " của mình",
+    " của các",
+    " tiếp tục",
+    " người dân",
+    " sản xuất",
+    " thông tin",
+    " tham gia",
+    " thành phố",
+    " đối với",
+    " sau khi",
+    " thị trường",
+    " kinh tế",
+    " những người",
+    " đã được",
+    " Tuy nhiên",
+    " với các",
+    " doanh nghiệp",
+    " quốc gia",
+    " sản phẩm",
+    " dự án"
+  ]
+}

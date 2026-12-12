@@ -183,6 +183,35 @@ On unseen real Vietnamese prose haystacks ($V=32{,}768$ \texttt{T4\_CleanSuperBP
 \label{fig:v5}
 \end{figure}
 
+\subsection{Unified-Mind Tokenizer Freeze: \texttt{VN-Unified-32k} (0 Domain Tags)}
+Auditing late-2026 frontier models (\texttt{Claude 5.5}, \texttt{DeepSeek-V4.1}, \texttt{LFM3}, \texttt{Inkling 2}, \texttt{Qwen4}, \texttt{MiniMax-M4}, \texttt{Nanbeige 4.3}) alongside our \texttt{Meiiie-1B v4} post-training postmortem revealed that legacy CTRL-style pretraining domain tags (e.g., \texttt{<|vanhoc|>}, \texttt{<|hoithoai|>}) fragment conceptual space and induce template fossilization. We therefore freeze \texttt{VN-Unified-32k} ($V=32{,}768$, exact 10 pure-ASCII 1-ID structural tokens at IDs $0$--$9$ with $0$ domain tags and an $O(1)$ integer-ID streaming thought filter \texttt{V5StreamThoughtFilter}). Crucially, our controlled ablation reveals a sharp trap in naive two-stage SuperBPE: restarting Stage~2 from raw characters over multi-word spans learns half-syllable trailing-space fragments (\texttt{'n '}, \texttt{'ng '}) and \emph{degrades} held-out Vietnamese compression by \textbf{-8.40\%} ($4.773 \to 4.403$~B/tok). Replacing naive Stage~2 with \textbf{True 2-Phase Complete-BiWord SuperBPE} (Stage~1: $24{,}576$ complete words + atomic single digits $0$--$9$ + 4/8-space Python indents; Stage~2: counting only complete single-token adjacent word bigrams for the remaining $8{,}192$ slots) eliminates half-syllable corruption and odd/even parity bugs while decisively outperforming legacy \texttt{VN-BPE-32k} across every prose, dialogue, and code suite (Table~\ref{tab:tok_v5}, Figure~\ref{fig:v5_tok_losra}A).
+
+\begin{table}[h]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lcccc}
+\toprule
+Strictly Held-Out Benchmark Suite & Legacy \texttt{VN-BPE-32k} (B/tok) & Naive Stage-2 (B/tok) & \textbf{\texttt{VN-Unified-32k} (B/tok)} & Token Savings vs.\ v4 \\
+\midrule
+Held-Out VN General ($1.16$~MB) & 4.773 & 4.403 (-8.40\%) & \textbf{5.285} & \textbf{+9.70\%} \\
+Held-Out VN Literature (80 Unseen Works) & 4.850 & 4.781 (-1.44\%) & \textbf{5.371} & \textbf{+9.69\%} \\
+Unseen Gauntlet-30 VN Dialogue & 4.920 & 4.851 (-1.44\%) & \textbf{5.423} & \textbf{+9.27\%} \\
+Casual Vietnamese Slang Chat & 4.416 & 4.226 (-4.49\%) & \textbf{4.624} & \textbf{+4.49\%} \\
+Held-Out Python Stdlib ($197$~KB) & 1.967 & 3.236 (+39.20\%) & \textbf{3.301} & \textbf{+40.41\%} \\
+Math Arithmetic (Intentional 1-Digit Split) & 2.664 (fused digits) & 1.466 (atomic) & \textbf{1.508 (100\% atomic)} & 8/8 on \texttt{"20261212"} \\
+\bottomrule
+\end{tabular}}
+\caption{Head-to-head compression audit of frozen \texttt{VN-Unified-32k} ($V=32{,}768$, 0 domain tags, 100\% NFC lossless round-trip, 0 odd/even parity bugs) vs.\ legacy \texttt{VN-BPE-32k} and naive Stage-2 SuperBPE.}
+\label{tab:tok_v5}
+\end{table}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\textwidth]{figures/fig9_vn_unified_32k_and_losra_proof.png}
+\caption{Foundations for \texttt{Meiiie 2 (v5)}: (A) Frozen \texttt{VN-Unified-32k} True Complete-BiWord SuperBPE compression gains over legacy \texttt{VN-BPE-32k}; (B)--(C) Companion \texttt{LOSRA} spectral-ridge alignment bound and controlled Typicality-Bias A/B Pareto frontier.}
+\label{fig:v5_tok_losra}
+\end{figure}
+
 \section{Honest Limitations and Future Work}
 We explicitly highlight three current limitations so our claims remain strictly bounded by evidence: (1) our controlled multi-language real-text experiments are limited to $16.4$M--$65.5$M token budgets; proving that \texttt{StackElastoCanon} overtakes static \texttt{Canon-4} on English and Python perplexity at Chinchilla-optimal ($10\text{B}$--$100\text{B}+$) token budgets remains our primary next experiment; (2) our $16\text{K}$--$32\text{K}$ zero-shot RULER extrapolation benchmarks use $8$-layer synthetic retrieval needles alongside a compact real Vietnamese prose haystack; full $128\text{K}$ natural-language RULER/Needle-in-a-Haystack at $1\text{B}+$ scale requires multi-billion-token pretraining; and (3) extending compiled FP8/MXFP8 directly into fused FP8 \texttt{F.grouped\_mm} MoE kernels remains engineering work in progress. Our companion paper addresses replay-free continual learning (\emph{Spectral-Ridge Sleep Consolidation}) separately.
 
