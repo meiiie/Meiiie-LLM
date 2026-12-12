@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import torch
 
-from meiiie.elasto_canon import ElastoCanon, MicroAnchorDiffAttn, selective_ema_scan_pytorch
+from meiiie.elasto_canon import ElastoCanon, MicroAnchorDiffAttn, StackElastoCanon, selective_ema_scan_pytorch
 
 
 def test_selective_ema_matches_sequential_reference() -> None:
@@ -111,5 +111,42 @@ def test_micro_anchor_diff_attn_finite_and_causal() -> None:
         ya = ma(x.detach(), cos, sin)
         yb = ma(x2, cos, sin)
     assert torch.allclose(ya[:, :-1], yb[:, :-1], atol=1e-5)
+
+
+def test_stack_elastocanon_streaming_and_doc_boundary_zero_leakage() -> None:
+    torch.manual_seed(2026)
+    sc = StackElastoCanon(d_model=32, n_slots=3, rank=8, include_local=False, use_triton=False).eval()
+    x = torch.randn(2, 20, 32)
+    # 1. Exact streaming parity across all 3 push-down stack slots
+    with torch.no_grad():
+        y_full = sc(x)
+        states = [torch.zeros(2, 1, 32) for _ in range(3)]
+        outs = []
+        for t in range(x.size(1)):
+            yt, states = sc(x[:, t : t + 1, :], states=states)
+            outs.append(yt)
+        y_stream = torch.cat(outs, dim=1)
+    assert (y_full - y_stream).abs().max().item() < 1e-5
+
+    # 2. Zero cross-document leakage across all 3 stack slots (even with non-zero local_conv!)
+    sc_loc = StackElastoCanon(d_model=32, n_slots=3, rank=8, include_local=True, use_triton=False).eval()
+    with torch.no_grad():
+        sc_loc.local_conv.weight.normal_(0.0, 0.25)
+    # Single-doc parity between doc_ids=None and doc_ids=zeros
+    with torch.no_grad():
+        y_none = sc_loc(x, doc_ids=None)
+        y_zero = sc_loc(x, doc_ids=torch.zeros(2, 20, dtype=torch.long))
+    assert (y_none - y_zero).abs().max().item() < 1e-5
+
+    doc_ids = torch.tensor([[0] * 9 + [1] * 11, [0] * 6 + [1] * 14])
+    x_mod = x.clone()
+    x_mod[0, :9] += 80.0
+    x_mod[1, :6] -= 80.0
+    with torch.no_grad():
+        y1 = sc_loc(x, doc_ids=doc_ids)
+        y2 = sc_loc(x_mod, doc_ids=doc_ids)
+    assert torch.allclose(y1[0, 9:], y2[0, 9:], atol=1e-5)
+    assert torch.allclose(y1[1, 6:], y2[1, 6:], atol=1e-5)
+
 
 
