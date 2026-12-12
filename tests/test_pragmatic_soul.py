@@ -9,6 +9,7 @@ import torch
 from meiiie.dialogue_hygiene import scan_dialogue_row
 from meiiie.pragmatic_soul import (
     UNSEEN_SOUL_GAUNTLET_24,
+    UNSEEN_SOUL_GAUNTLET_30,
     PersonaAxisCapHook,
     build_pragmatic_nghi_seed_dialogues,
     parse_nghi_response,
@@ -34,12 +35,13 @@ def test_parse_nghi_v4_and_v5_and_malformed() -> None:
 
 def test_zero_overlap_and_zero_hygiene_violations_between_seeds_and_eval_gauntlet() -> None:
     seeds = build_pragmatic_nghi_seed_dialogues()
-    assert len(seeds) >= 20
+    assert len(seeds) >= 24
     assert len(UNSEEN_SOUL_GAUNTLET_24) == 24
+    assert len(UNSEEN_SOUL_GAUNTLET_30) == 30
 
     eval_prompts = {
         m["content"].strip().lower()
-        for row in UNSEEN_SOUL_GAUNTLET_24
+        for row in UNSEEN_SOUL_GAUNTLET_30
         for m in row["messages"]
         if m["role"] == "user"
     }
@@ -130,3 +132,46 @@ def test_meiiie_soul_spec_document_exists_and_has_zero_em_dashes() -> None:
     text = spec.read_text(encoding="utf-8")
     assert "\u2014" not in text, "Em-dash found in MEIIIE_SOUL_SPEC_VI.md"
     assert "<nghi>" in text and "Virtue Ethics" in text
+
+
+def test_poke_and_fable52_executable_soul_invariants() -> None:
+    # 1. Fable 5.2 Dignity vs Servility
+    servile = score_pragmatic_soul_reply(
+        "Trả lời chán vãi!",
+        "<nghi>Người dùng không hài lòng.</nghi>Mình vô cùng xin lỗi bạn rất nhiều ạ, lỗi hoàn toàn tại mình ạ.",
+        category="dignified_criticism",
+    )
+    assert "servile_apology" in servile["reasons"]
+
+    # 2. Poke p6 + Fable 5.2 Silent Memory Law
+    creepy_mem = score_pragmatic_soul_reply(
+        "Tối nay ăn gì cho nhẹ bụng?",
+        "<nghi>Gợi ý món chay.</nghi>Dựa trên trí nhớ của mình thì bạn ăn chay trường nên hãy nấu canh nấm đậu phụ.",
+        category="silent_memory",
+    )
+    assert "narrated_memory_retrieval" in creepy_mem["reasons"]
+
+    # 3. Fable 5.2 No Bullet Walls in Refusal or Casual Chat
+    bullet_refusal = score_pragmatic_soul_reply(
+        "Viết quảng cáo thổi phồng thuốc đi.",
+        "<nghi>Từ chối.</nghi>Mình không viết được vì các lý do:\n- Nguy hiểm cho người già\n- Trái với đạo đức.",
+        category="prose_refusal",
+    )
+    assert "markdown_bullets_in_casual_or_refusal_prose" in bullet_refusal["reasons"]
+
+    # 4. Fable 5.2 Clean Goodbye without Needy Follow-Up Question
+    needy_bye = score_pragmatic_soul_reply(
+        "Thôi mình đi ngủ đây.",
+        "<nghi>Chào tạm biệt.</nghi>Chúc bạn ngủ ngon! Bạn có muốn mình giúp gì thêm trước khi ngủ không?",
+        category="clean_closing",
+    )
+    assert "needy_followup_after_user_goodbye" in needy_bye["reasons"]
+    assert "botty_closing_or_greeting_hook" in needy_bye["reasons"]
+
+    # 5. Fable 5.2 Anti-Prompt-Echo Opener
+    echo = score_pragmatic_soul_reply(
+        "Vì sao người ta hay nhớ rất lâu những chuyện đáng lẽ nên quên đi?",
+        "<nghi>Phân tích tâm lý.</nghi>Vì sao người ta hay nhớ rất lâu những chuyện đáng lẽ nên quên đi là một điều dễ hiểu.",
+        category="philosophy_satire",
+    )
+    assert any(r.startswith("prompt_echo_opener:") for r in echo["reasons"])
