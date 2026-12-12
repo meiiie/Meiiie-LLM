@@ -3,7 +3,14 @@ from __future__ import annotations
 
 import torch
 
-from meiiie.model_v5 import MeiiieV5, MeiiieV5Config, get_v5_preset
+from meiiie.model_v5 import (
+    AuxLossFreeFineMoE,
+    MeiiieV5,
+    MeiiieV5Config,
+    NullSpaceSleepAdapter,
+    OrthogonalVoiceAttractor,
+    get_v5_preset,
+)
 
 
 def test_v5_micro_finite_forward_backward_and_mtp() -> None:
@@ -104,3 +111,79 @@ def test_v5_dense_fallback_works() -> None:
     out = model(x, targets=x)
     assert torch.isfinite(out["loss"])
     out["loss"].backward()
+
+
+def test_orthogonal_voice_attractor_zero_init_causality_and_orthogonality() -> None:
+    torch.manual_seed(303)
+    B, T, D = 2, 16, 64
+    va = OrthogonalVoiceAttractor(d_model=D, rank=8)
+    h = torch.randn(B, T, D)
+    roles = torch.tensor([[1, 1, 1, 1, 2, 2, 2, 2, 1, 1, 2, 2, 2, 2, 2, 2]] * B)
+    # 1. Zero-init step-0 exact parity
+    assert torch.equal(va(h, role_ids=roles), h)
+
+    # 2. After weights become non-zero: user tokens (role=1) untouched, assistant delta strictly orthogonal to user mean!
+    with torch.no_grad():
+        va.up.weight.normal_(0.0, 0.2)
+    out = va(h, role_ids=roles)
+    assert torch.equal(out[:, :4], h[:, :4])  # user tokens untouched
+    delta_asst = out[0, 5] - h[0, 5]
+    u_mean = h[0, :4].mean(dim=0)
+    dot = (delta_asst * (u_mean / u_mean.norm())).sum().abs().item()
+    assert dot < 1e-5, f"Voice attractor not orthogonal to user drift: dot={dot}"
+
+    # 3. Strict causality: perturbing future token T-1 must not alter outputs at 0..T-2
+    h_mod = h.clone()
+    h_mod[:, -1] += 50.0
+    assert torch.allclose(va(h, role_ids=roles)[:, :-1], va(h_mod, role_ids=roles)[:, :-1], atol=1e-5)
+
+
+def test_nullspace_sleep_adapter_exact_zero_forgetting_on_protected_subspace() -> None:
+    torch.manual_seed(404)
+    D = 64
+    ad = NullSpaceSleepAdapter(D, D, rank=8)
+    # Old knowledge occupies an exact rank-12 subspace
+    U_old = torch.linalg.qr(torch.randn(D, 12))[0]
+    x_old = torch.randn(40, 12) @ U_old.T
+    k = ad.expand_protected_subspace(x_old, energy_threshold=0.9999)
+    assert k == 12
+    # Train adapter aggressively (non-zero B and A!)
+    with torch.no_grad():
+        ad.B.weight.normal_(0.0, 0.5)
+    # Mathematical guarantee: for ANY vector in span(x_old), Delta_y MUST be ~0!
+    delta_old = ad(x_old)
+    assert delta_old.abs().max().item() < 1e-5, f"Leaked into protected subspace: {delta_old.abs().max().item()}"
+    # Meanwhile novel orthogonal inputs get full non-zero adaptation!
+    x_new = torch.randn(10, D)
+    assert ad(x_new).abs().max().item() > 0.05
+
+
+def test_moe_load_balance_monitor_contract() -> None:
+    cfg = get_v5_preset("meiiie2-micro")
+    moe = AuxLossFreeFineMoE(cfg)
+    _ = moe(torch.randn(2, 16, cfg.d_model))
+    stats = moe.get_load_balance_stats()
+    assert 0.0 <= stats["min_frac"] <= stats["max_frac"] <= 1.0
+    assert 0.0 <= stats["norm_entropy"] <= 1.01
+
+
+def test_meiiie_v5_layer0_token_identity_snr_and_init_loss() -> None:
+    """@poteto Layer-3 guard: prevents Sandwich-Norm Layer-0 token-identity SNR collapse & tied logit blowup."""
+    import math
+    torch.manual_seed(77)
+    cfg = get_v5_preset("meiiie2-micro")
+    m = MeiiieV5(cfg)
+    x = torch.randint(0, cfg.vocab_size, (2, 32))
+    y = torch.randint(0, cfg.vocab_size, (2, 32))
+    with torch.no_grad():
+        x0 = m.tok_emb(x) * math.sqrt(cfg.d_model)
+        cos, sin = m.rope_cos, m.rope_sin
+        x1 = m.blocks[0](x0, x, cos, sin)
+        cos_sim = torch.nn.functional.cosine_similarity(x0.reshape(-1, cfg.d_model), x1.reshape(-1, cfg.d_model), dim=-1).mean().item()
+        out = m(x, targets=y)
+    # Token identity must remain dominant (cos_sim > 0.5) after Layer 0, and init loss must stay near ln(V)!
+    assert cos_sim > 0.5, f"Layer-0 token-identity SNR collapsed: cos(x0, x1)={cos_sim:.4f}"
+    expected_ce = math.log(cfg.vocab_size)
+    assert abs(float(out["main_loss"].item()) - expected_ce) < 0.8, (
+        f"Init CE loss {out['main_loss'].item():.3f} drifted far from ln(V)={expected_ce:.3f}"
+    )

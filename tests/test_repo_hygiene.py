@@ -32,6 +32,7 @@ CORE_LINT_TARGETS = [
     "scripts/colab_multi.py",
     "tests/test_elasto_canon.py",
     "tests/test_model_v5.py",
+    "tests/test_tokenizer_contracts.py",
     "tests/test_pstack_root_cause_fixes.py",
     "tests/test_post_train_contracts.py",
     "tests/test_repo_hygiene.py",

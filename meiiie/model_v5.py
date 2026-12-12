@@ -63,6 +63,7 @@ class MeiiieV5Config:
     micro_anchor_zero_init: bool = True
     # Stability & Long-Context (LFM3 + Qwen4 + Research #42 NoPE-DiffAttn + Log-N)
     use_sandwich_norm: bool = True
+    use_emb_scale: bool = True         # Gemma-2 sqrt(d_model) token-identity residual SNR guard!
     use_qk_norm: bool = True
     rope_fraction: float = 0.0         # 0.0 = Pure NoPE on deep Diff-GQA (94.9%-99.6% zero-shot 16K!)
     use_logn_scale: bool = True        # Log-N query scaling beyond logn_train_len for OOD length
@@ -73,11 +74,14 @@ class MeiiieV5Config:
     logit_softcap: float = 30.0
     tie_embeddings: bool = True
     # Memory & Alignment Plug-ins
+    use_decoupled_gdn2: bool = True    # Decoupled channel-wise write gate vs erase gate (GDN-2)
     use_engram: bool = True
     engram_buckets: int = 16384
     engram_dim: int = 128
     engram_layers: tuple[int, ...] = (1, 5)
     use_role_embed: bool = True        # Zero-Init Instructional Segment Embedding (ISE)
+    use_voice_attractor: bool = False  # Orthogonal Voice Attractor (locks assistant style across 20+ turns)
+    voice_attractor_rank: int = 16
     mtp_steps: int = 3                 # 1 = standard NTP; 3 = MTP-3 (t+1, t+2, t+3)
     mtp_loss_weight: float = 0.3
 
@@ -397,28 +401,34 @@ def _gdn_pytorch_reference(
         pred = torch.einsum("bhij,bhi->bhj", S, kt)
         err = (vt - pred) * b_f[:, t].unsqueeze(-1)
         S = S + torch.einsum("bhi,bhj->bhij", kt, err)
-        ot = torch.einsum("bhij,bhi->bhj", S, qt)
+        ot = torch.einsum("bhij,bhi->bhj", S, qt) * (hd ** -0.5)
         outs.append(ot)
     return torch.stack(outs, dim=1).to(q.dtype)
 
 
 class PartialGaugeGDN(nn.Module):
-    """Gated DeltaNet mixer (75% layers) with ShortConv4, negative decay init (-3.0), and FLA acceleration."""
+    """Gated DeltaNet-2 mixer (75% layers) with decoupled channel-wise write gate, ShortConv4, and FLA acceleration."""
 
     def __init__(self, cfg: MeiiieV5Config) -> None:
         super().__init__()
         self.nh = cfg.gdn_heads
         self.hd = cfg.d_model // self.nh
+        self.use_decoupled_gdn2 = cfg.use_decoupled_gdn2
         self.q_proj = nn.Linear(cfg.d_model, cfg.d_model, bias=False)
         self.k_proj = nn.Linear(cfg.d_model, cfg.d_model, bias=False)
         self.v_proj = nn.Linear(cfg.d_model, cfg.d_model, bias=False)
         self.g_proj = nn.Linear(cfg.d_model, self.nh, bias=True)
         self.b_proj = nn.Linear(cfg.d_model, self.nh, bias=True)
+        # GDN-2 channel-wise write amplitude gate decoupled from head erase gate (init=1.0 -> smooth parity)
+        self.w_write_proj = nn.Linear(cfg.d_model, cfg.d_model, bias=True) if self.use_decoupled_gdn2 else None
         self.out_gate = nn.Linear(cfg.d_model, cfg.d_model, bias=False)
         self.o_proj = nn.Linear(cfg.d_model, cfg.d_model, bias=False)
         self.subnorm = RMSNorm(self.hd, cfg.rms_norm_eps)
         nn.init.constant_(self.g_proj.bias, -3.0)  # exp(-softplus(-3.0)) = 0.953 retention!
         nn.init.constant_(self.b_proj.bias, -1.0)
+        if self.w_write_proj is not None:
+            nn.init.zeros_(self.w_write_proj.weight)
+            nn.init.zeros_(self.w_write_proj.bias)  # 2 * sigmoid(0) = 1.0 exact step-0 parity!
         self.qc = nn.Conv1d(cfg.d_model, cfg.d_model, 4, groups=cfg.d_model, padding=3, bias=False)
         self.kc = nn.Conv1d(cfg.d_model, cfg.d_model, 4, groups=cfg.d_model, padding=3, bias=False)
         self.vc = nn.Conv1d(cfg.d_model, cfg.d_model, 4, groups=cfg.d_model, padding=3, bias=False)
@@ -428,7 +438,10 @@ class PartialGaugeGDN(nn.Module):
 
     def forward(self, x: torch.Tensor, doc_ids: torch.Tensor | None = None) -> torch.Tensor:
         B, T, D = x.shape
-        v = self._sc(self.v_proj(x), self.vc, doc_ids).view(B, T, self.nh, self.hd)
+        v_raw = self._sc(self.v_proj(x), self.vc, doc_ids)
+        if self.w_write_proj is not None:
+            v_raw = v_raw * (2.0 * torch.sigmoid(self.w_write_proj(x)))
+        v = v_raw.view(B, T, self.nh, self.hd)
         q = F.normalize(self._sc(self.q_proj(x), self.qc, doc_ids).view(B, T, self.nh, self.hd), p=2, dim=-1).to(v.dtype)
         k = F.normalize(self._sc(self.k_proj(x), self.kc, doc_ids).view(B, T, self.nh, self.hd), p=2, dim=-1).to(v.dtype)
         g = -F.softplus(self.g_proj(x).float())
@@ -470,8 +483,23 @@ class SwiGLU(nn.Module):
         return self.w3(F.silu(a) * b)
 
 
+class _ContiguousGrad(torch.autograd.Function):
+    """Guarantees contiguous grad_output into F.grouped_mm (even under scalar .sum().backward())."""
+
+    @staticmethod
+    def forward(ctx, x: torch.Tensor) -> torch.Tensor:
+        return x
+
+    @staticmethod
+    def backward(ctx, grad_output: torch.Tensor) -> torch.Tensor:
+        return grad_output.contiguous()
+
+
+_HAS_GROUPED_MM = hasattr(F, "grouped_mm")
+
+
 class AuxLossFreeFineMoE(nn.Module):
-    """DeepSeek-V3 / Meiiie 2 APEX Aux-Loss-Free Fine-Grained MoE SwiGLU."""
+    """DeepSeek-V3 / Meiiie 2 APEX Aux-Loss-Free Fine-Grained MoE SwiGLU with F.grouped_mm acceleration."""
 
     def __init__(self, cfg: MeiiieV5Config) -> None:
         super().__init__()
@@ -486,11 +514,24 @@ class AuxLossFreeFineMoE(nn.Module):
         self.register_buffer("expert_bias", torch.zeros(self.n_experts))
         self.register_buffer("last_expert_counts", torch.zeros(self.n_experts))
 
-        # Batched expert weights for clean, fast dispatch
+        # Batched expert weights: [E, D, 2*H] and [E, H, D]
         self.w12 = nn.Parameter(torch.empty(self.n_experts, cfg.d_model, self.hidden * 2))
         self.w3 = nn.Parameter(torch.empty(self.n_experts, self.hidden, cfg.d_model))
         nn.init.normal_(self.w12, std=0.02 / math.sqrt(self.top_k))
         nn.init.normal_(self.w3, std=0.02 / math.sqrt(self.top_k))
+
+    def get_load_balance_stats(self) -> dict[str, float]:
+        """Runtime invariant monitor (@poteto Layer 5) for expert load balance & collapse detection."""
+        counts = self.last_expert_counts.float()
+        tot = counts.sum().clamp_min(1.0)
+        frac = counts / tot
+        ent = -(frac * frac.clamp_min(1e-9).log()).sum() / math.log(max(2, self.n_experts))
+        return {
+            "min_frac": round(float(frac.min().item()), 4),
+            "max_frac": round(float(frac.max().item()), 4),
+            "norm_entropy": round(float(ent.item()), 4),
+            "collapsed_experts": float(int((counts == 0).sum().item())),
+        }
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         B, T, D = x.shape
@@ -504,13 +545,33 @@ class AuxLossFreeFineMoE(nn.Module):
         top_w = probs.gather(-1, top_idx)
         top_w = (top_w / top_w.sum(dim=-1, keepdim=True).clamp_min(1e-6)).to(x.dtype)
 
+        counts_i64 = torch.bincount(top_idx.reshape(-1), minlength=self.n_experts)
         with torch.no_grad():
-            counts = torch.bincount(top_idx.reshape(-1), minlength=self.n_experts).float()
-            self.last_expert_counts.copy_(counts)
+            counts_f = counts_i64.float()
+            self.last_expert_counts.copy_(counts_f)
             if self.training and self.bias_lr > 0:
-                avg = counts.mean()
-                self.expert_bias.add_(self.bias_lr * torch.sign(avg - counts))
+                avg = counts_f.mean()
+                self.expert_bias.add_(self.bias_lr * torch.sign(avg - counts_f))
 
+        # Fast CUDA path: 2 fused F.grouped_mm calls (0 Python loops over experts!)
+        if _HAS_GROUPED_MM and flat.is_cuda and flat.dtype in (torch.bfloat16, torch.float16):
+            flat_idx = top_idx.reshape(-1)
+            order = torch.argsort(flat_idx, stable=True)
+            tok_ids = order // self.top_k
+            w_sorted = top_w.reshape(-1).index_select(0, order).unsqueeze(-1)
+            x_sorted = flat.index_select(0, tok_ids).contiguous()
+            offs = counts_i64.cumsum(0).to(torch.int32)
+
+            h12 = _ContiguousGrad.apply(F.grouped_mm(x_sorted, self.w12.to(x_sorted.dtype), offs=offs))
+            a, b = h12.chunk(2, dim=-1)
+            act = (F.silu(a) * b).contiguous()
+            y_sorted = _ContiguousGrad.apply(F.grouped_mm(act, self.w3.to(act.dtype), offs=offs))
+
+            routed = torch.zeros_like(flat)
+            routed.index_add_(0, tok_ids, (y_sorted * w_sorted).to(routed.dtype))
+            return shared_out + routed.view(B, T, D)
+
+        # Clean CPU / FP32 fallback
         routed = torch.zeros_like(flat)
         for e in range(self.n_experts):
             tok_idx, slot_idx = torch.where(top_idx == e)
@@ -523,6 +584,133 @@ class AuxLossFreeFineMoE(nn.Module):
             routed.index_add_(0, tok_idx, (ye * we).to(routed.dtype))
 
         return shared_out + routed.view(B, T, D)
+
+
+class OrthogonalVoiceAttractor(nn.Module):
+    """Direction 2 Invention: Persistent Stylistic Attractor orthogonal to user-turn perturbations.
+
+    Maintains a rank-r learned voice manifold V_voice (initialized at zero for exact step-0 parity)
+    that injects steady literary/stylistic pull strictly on assistant tokens (role_ids == 2), while
+    explicitly projecting out the component aligned with the running mean user-turn direction so
+    short casual user nudges ("e ma", "ha?") cannot drag assistant style into generic AI slop!
+    """
+
+    def __init__(self, d_model: int, rank: int = 16, eps: float = 1e-6) -> None:
+        super().__init__()
+        self.d_model = d_model
+        self.rank = rank
+        self.eps = eps
+        self.down = nn.Linear(d_model, rank, bias=False)
+        self.up = nn.Linear(rank, d_model, bias=False)
+        self.voice_anchor = nn.Parameter(torch.randn(rank) * 0.02)
+        self.gate = nn.Linear(d_model, rank, bias=True)
+        nn.init.zeros_(self.up.weight)  # Exact zero-init step-0 parity invariant!
+        nn.init.constant_(self.gate.bias, -1.0)
+
+    def forward(
+        self,
+        h: torch.Tensor,
+        role_ids: torch.Tensor | None = None,
+        doc_ids: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        if role_ids is None:
+            return h
+        asst_mask = (role_ids == 2).to(h.dtype).unsqueeze(-1)
+        if not bool((role_ids == 2).any()):
+            return h
+        # Causal running mean of user hidden states (role == 1) per document (strictly causal, zero leak!)
+        user_mask = (role_ids == 1).to(torch.float32)
+        h_f = h.float()
+        if doc_ids is None:
+            u_sum = (h_f * user_mask.unsqueeze(-1)).cumsum(dim=1)
+            u_cnt = user_mask.cumsum(dim=1).clamp_min(1.0).unsqueeze(-1)
+            u_mean = u_sum / u_cnt
+        else:
+            # Per-document causal mean without cross-doc leakage
+            B, T, D = h_f.shape
+            u_mean = torch.zeros_like(h_f)
+            for b in range(B):
+                acc = torch.zeros(D, device=h.device, dtype=torch.float32)
+                cnt = 0.0
+                for t in range(T):
+                    if t > 0 and doc_ids[b, t] != doc_ids[b, t - 1]:
+                        acc = torch.zeros(D, device=h.device, dtype=torch.float32)
+                        cnt = 0.0
+                    if role_ids[b, t] == 1:
+                        acc = acc + h_f[b, t]
+                        cnt += 1.0
+                    if cnt > 0.0:
+                        u_mean[b, t] = acc / cnt
+
+        # Compute voice pull in low-rank space & orthogonalize against user-turn drift direction!
+        g = torch.sigmoid(self.gate(h))
+        z = g * (self.voice_anchor.view(1, 1, self.rank) + F.silu(self.down(h)))
+        delta = self.up(z).float()
+        u_unit = u_mean / u_mean.norm(dim=-1, keepdim=True).clamp_min(self.eps)
+        has_user = (u_mean.norm(dim=-1, keepdim=True) > self.eps).float()
+        # Orthogonal projection: remove component parallel to transient user perturbation!
+        proj = (delta * u_unit).sum(dim=-1, keepdim=True) * u_unit * has_user
+        delta_orth = (delta - proj).to(h.dtype)
+        return h + asst_mask * delta_orth
+
+
+class NullSpaceSleepAdapter(nn.Module):
+    """Direction 1 Invention: Zero-Forgetting Fast-to-Slow Orthogonal Null-Space Consolidation Adapter.
+
+    During continual "sleep" consolidation cycles, protects a frozen orthonormal basis Q_old [d_in, k]
+    spanning previously consolidated / pretrained input activations. Every forward and gradient step
+    projects inputs through P_null = I - Q_old Q_old^T BEFORE the slow low-rank consolidation adapter
+    (B @ A), providing a strict mathematical guarantee: for any x in span(Q_old), Delta_y = 0 exactly!
+    """
+
+    def __init__(self, d_in: int, d_out: int, rank: int = 16) -> None:
+        super().__init__()
+        self.d_in = d_in
+        self.d_out = d_out
+        self.rank = rank
+        self.A = nn.Linear(d_in, rank, bias=False)
+        self.B = nn.Linear(rank, d_out, bias=False)
+        nn.init.normal_(self.A.weight, std=0.02)
+        nn.init.zeros_(self.B.weight)  # Zero-init before first sleep cycle!
+        self.register_buffer("q_basis", torch.empty(d_in, 0))
+
+    @torch.no_grad()
+    def expand_protected_subspace(self, x_samples: torch.Tensor, energy_threshold: float = 0.99, max_basis: int | None = None) -> int:
+        """Incrementally append new orthonormal basis vectors from x_samples [N, d_in] into q_basis."""
+        X = x_samples.detach().float().reshape(-1, self.d_in)
+        if self.q_basis.numel() > 0:
+            Q = self.q_basis.float()
+            X = X - (X @ Q) @ Q.T
+        # Economy SVD on residual subspace
+        _, S, Vh = torch.linalg.svd(X, full_matrices=False)
+        energy = S.square()
+        tot = energy.sum()
+        if tot <= 1e-12:
+            return int(self.q_basis.size(1))
+        cum = torch.cumsum(energy, dim=0) / tot
+        k_new = int((cum < energy_threshold).sum().item()) + 1
+        k_new = min(k_new, Vh.size(0))
+        Q_new = Vh[:k_new].T  # [d_in, k_new]
+        if self.q_basis.numel() > 0:
+            Q_comb = torch.cat([self.q_basis.float(), Q_new], dim=1)
+        else:
+            Q_comb = Q_new
+        cap = (self.d_in - self.rank) if max_basis is None else min(max_basis, self.d_in - 1)
+        if Q_comb.size(1) > cap:
+            Q_comb = Q_comb[:, :cap]
+        # Re-orthonormalize cleanly via QR
+        Q_orth, _ = torch.linalg.qr(Q_comb, mode="reduced")
+        self.q_basis = Q_orth.to(self.A.weight.device, dtype=torch.float32)
+        return int(self.q_basis.size(1))
+
+    def project_null(self, x: torch.Tensor) -> torch.Tensor:
+        if self.q_basis.numel() == 0:
+            return x
+        Q = self.q_basis.to(dtype=x.dtype, device=x.device)
+        return x - (x @ Q) @ Q.T
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return self.B(self.A(self.project_null(x)))
 
 
 class DualOrderEngram(nn.Module):
@@ -575,6 +763,11 @@ class MeiiieV5Block(nn.Module):
         self.post_mixer_norm = RMSNorm(cfg.d_model, cfg.rms_norm_eps) if self.use_sandwich else nn.Identity()
         self.pre_ffn_norm = RMSNorm(cfg.d_model, cfg.rms_norm_eps)
         self.post_ffn_norm = RMSNorm(cfg.d_model, cfg.rms_norm_eps) if self.use_sandwich else nn.Identity()
+        res_scale = 1.0 / math.sqrt(2.0 * max(1, cfg.n_layers))
+        if self.use_sandwich:
+            # Depth-scaled sandwich residual norm preserves Layer-0 token-identity SNR at step 0!
+            nn.init.constant_(self.post_mixer_norm.weight, res_scale)
+            nn.init.constant_(self.post_ffn_norm.weight, res_scale)
 
         # Surgical Layer-0 Latch + lightweight Canon-4 on deeper layers (Research #41 & #42)
         self.latch: nn.Module | None = None
@@ -603,6 +796,12 @@ class MeiiieV5Block(nn.Module):
         self.ffn: nn.Module = (
             AuxLossFreeFineMoE(cfg) if cfg.n_routed_experts > 0 else SwiGLU(cfg.d_model, cfg.ffn_hidden)
         )
+        if not self.use_sandwich:
+            # Residual branch scaling when sandwich norm is disabled (preserves token identity across depth)
+            with torch.no_grad():
+                self.mixer.o_proj.weight.mul_(res_scale)
+                if isinstance(self.ffn, SwiGLU):
+                    self.ffn.w3.weight.mul_(res_scale)
 
     def forward(
         self,
@@ -655,6 +854,11 @@ class MeiiieV5(nn.Module):
             nn.init.zeros_(self.role_embed.weight)  # Structural Zero-Init ISE invariant!
 
         self.blocks = nn.ModuleList([MeiiieV5Block(cfg, i) for i in range(cfg.n_layers)])
+        self.voice_attractor = (
+            OrthogonalVoiceAttractor(cfg.d_model, rank=cfg.voice_attractor_rank, eps=cfg.rms_norm_eps)
+            if cfg.use_voice_attractor
+            else None
+        )
         self.final_norm = RMSNorm(cfg.d_model, cfg.rms_norm_eps)
         self.lm_head = nn.Linear(cfg.d_model, cfg.vocab_size, bias=False)
         if cfg.tie_embeddings:
@@ -687,6 +891,8 @@ class MeiiieV5(nn.Module):
             cos, sin = self.rope_cos, self.rope_sin
 
         x = self.tok_emb(input_ids)
+        if self.cfg.use_emb_scale:
+            x = x * math.sqrt(self.cfg.d_model)
         if self.role_embed is not None and role_ids is not None:
             x = x + self.role_embed(role_ids)
 
@@ -695,6 +901,8 @@ class MeiiieV5(nn.Module):
             x = blk(x, input_ids, cos, sin, doc_ids=doc_ids, attn_mask=attn_mask)
 
         h_final = self.final_norm(x)
+        if self.voice_attractor is not None:
+            h_final = self.voice_attractor(h_final, role_ids=role_ids, doc_ids=doc_ids)
         logits = self._softcap(self.lm_head(h_final))
 
         loss = None
