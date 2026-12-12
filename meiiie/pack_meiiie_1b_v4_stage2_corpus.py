@@ -35,6 +35,7 @@ from meiiie.audit_diamond_assets_v1 import (
     audit_openstax_row,
     audit_python_code_row,
 )
+from meiiie.dialogue_hygiene import scan_assistant_turn, scan_dialogue_row
 from meiiie.pack_meiiie_1b_v4_corpus import (
     _sync_from_drive,
     doc_fingerprint,
@@ -45,8 +46,15 @@ from meiiie.pack_meiiie_1b_v4_corpus import (
 
 
 def format_direct_chat_document(obj: dict[str, Any]) -> str:
-    """Format general Vietnamese chat or satire/dry-wit Q&A WITHOUT math `<nghi>` tag."""
+    """Format general Vietnamese chat or satire/dry-wit Q&A WITHOUT math `<nghi>` tag.
+
+    Hard `@poteto` Pretraining Fossilization Guard (Research #45): rejects any dialogue row
+    containing legacy `build_sft_v8` / `simpo_v6` canned templates, banned sources, or AI slop
+    so template basins can NEVER be fossilized into pretraining/annealing base weights again.
+    """
     if "messages" in obj and isinstance(obj["messages"], list):
+        if scan_dialogue_row(obj, min_asst_chars=16, check_naturalness=False):
+            return ""
         parts: list[str] = ["<|hoithoai|>"]
         has_turn = False
         for m in obj["messages"]:
@@ -65,6 +73,8 @@ def format_direct_chat_document(obj: dict[str, Any]) -> str:
     q = str(obj.get("question_vi") or obj.get("user") or obj.get("prompt") or obj.get("instruction") or "").strip()
     a = str(obj.get("answer_vi") or obj.get("assistant") or obj.get("response") or obj.get("output") or "").strip()
     if not (q and a) or "\u2014" in (q + a):
+        return ""
+    if scan_assistant_turn(a, q, min_chars=16, check_naturalness=False):
         return ""
     return f"<|hoithoai|><|user|>{q}<|end|><|assistant|>{a}<|end|>"
 

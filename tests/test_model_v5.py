@@ -238,3 +238,45 @@ def test_interleaved_local_window_rope_and_global_nope_kv_and_causality() -> Non
     assert (y1[:, 16:] - y2[:, 16:]).abs().max().item() < 1e-6
     mem = m.estimate_inference_memory_mb(seq_len=32768)
     assert mem["kv_reduction_factor"] >= 4.0, f"Expected >=4x KV reduction, got {mem}"
+
+
+def test_spectral_ridge_sleep_adapter_exact_fold_and_subspace_attenuation() -> None:
+    """@poteto Layer-3 guard: SpectralRidgeSleepAdapter folds with 0 error, locks strong memory dirs, stays plastic."""
+    from meiiie.model_v5 import SpectralRidgeSleepAdapter
+
+    torch.manual_seed(93)
+    d_in, d_out = 64, 32
+    adapter = SpectralRidgeSleepAdapter(d_in, d_out, rank=8, lam=500.0)
+    torch.nn.init.normal_(adapter.B.weight, std=0.05)
+
+    # Protected directions live strictly in the first 12 coordinates
+    x_old = torch.zeros(120, d_in)
+    x_old[:, :12] = torch.randn(120, 12)
+    locked, plast = adapter.init_from_anchor(x_old, weight_old=80.0)
+    assert locked > 10.0 and plast > 0.70
+
+    # Accumulate 5 cycles of facts on coords 12..24
+    for _ in range(5):
+        x_day = torch.zeros(40, d_in)
+        x_day[:, 12:24] = torch.randn(40, 12)
+        locked, plast = adapter.accumulate_cycle(x_day, n_facts=10)
+    assert plast > 0.50, f"Expected remaining continuous plasticity > 50%, got {plast:.3f}"
+
+    # 1. Exact zero-error fold parity
+    x_probe = torch.randn(16, d_in)
+    scale = 2.0
+    with torch.no_grad():
+        y_live = adapter(x_probe) * scale
+        delta_w = adapter.compute_folded_delta(scale=scale)
+        y_folded = x_probe @ delta_w.T
+    assert (y_live - y_folded).abs().max().item() < 1e-5
+
+    # 2. Protected subspace attenuation vs orthogonal plasticity (>50x ratio!)
+    x_prot = torch.zeros(32, d_in)
+    x_prot[:, :12] = torch.randn(32, 12)
+    x_free = torch.zeros(32, d_in)
+    x_free[:, 32:] = torch.randn(32, 32)
+    with torch.no_grad():
+        norm_prot = adapter(x_prot).norm(dim=-1).mean().item()
+        norm_free = adapter(x_free).norm(dim=-1).mean().item()
+    assert norm_free / max(norm_prot, 1e-8) > 50.0, f"Weak spectral separation: free={norm_free}, prot={norm_prot}"
